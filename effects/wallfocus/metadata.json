@@ -1,0 +1,12 @@
+{
+    "KPackageStructure": "KWin/Effect",
+    "KPlugin": {
+        "Id": "wallfocus",
+        "Name": "壁纸景深",
+        "Category": "Appearance",
+        "Version": "1.0",
+        "EnabledByDefault": false,
+        "License": "MIT"
+    },
+    "X-Plasma-API": "javascript"
+}

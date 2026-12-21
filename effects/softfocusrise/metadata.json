@@ -1,0 +1,12 @@
+{
+    "KPackageStructure": "KWin/Effect",
+    "KPlugin": {
+        "Id": "softfocusrise",
+        "Name": "Soft Focus Rise",
+        "Description": "Gently brighten the newly focused window",
+        "Category": "Appearance",
+        "EnabledByDefault": false,
+        "License": "MIT"
+    },
+    "X-Plasma-API": "javascript"
+}

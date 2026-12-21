@@ -1,0 +1,13 @@
+{
+    "KPackageStructure": "KWin/Effect",
+    "KPlugin": {
+        "Id": "screenpass",
+        "Name": "跨屏接力",
+        "Description": "连续换屏时从当前画面平滑改向，手动越过屏幕交界时短暂提亮。",
+        "Category": "Appearance",
+        "Version": "1.1",
+        "EnabledByDefault": false,
+        "License": "MIT"
+    },
+    "X-Plasma-API": "javascript"
+}

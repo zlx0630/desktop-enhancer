@@ -1,0 +1,15 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Id": "com.zlx.windowtitle",
+        "Name": "Window Title (Rust)",
+        "Name[zh_CN]": "分屏窗口标题 (Rust)",
+        "Description": "Show the most recently active visible window on this screen.",
+        "Description[zh_CN]": "显示本屏最近使用的可见窗口。",
+        "Category": "Windows and Tasks",
+        "Icon": "preferences-desktop",
+        "Version": "1.0.1",
+        "License": "GPL-3.0-or-later"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

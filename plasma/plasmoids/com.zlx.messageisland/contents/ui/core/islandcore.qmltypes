@@ -1,0 +1,55 @@
+import QtQuick.tooling 1.2
+Module {
+    Component {
+        name: "IslandCore"
+        prototype: "QObject"
+        accessSemantics: "reference"
+        exports: ["core/IslandCore 1.0"]
+        exportMetaObjectRevisions: [256]
+        Signal { name: "settingsChanged" }
+        Property { name: "enabled"; type: "bool"; isReadonly: true; read: "enabled"; notify: "settingsChanged" }
+        Property { name: "taskSource"; type: "QAbstractItemModel"; isPointer: true; isReadonly: true; read: "taskSource" }
+        Method {
+            name: "plain"
+            type: "QString"
+            Parameter { name: "input"; type: "QString" }
+        }
+        Method {
+            name: "windowRow"
+            type: "int"
+            Parameter { name: "model"; type: "QAbstractItemModel"; isPointer: true }
+            Parameter { name: "entry"; type: "QString" }
+            Parameter { name: "name"; type: "QString" }
+        }
+        Method {
+            name: "eligible"
+            type: "bool"
+            Parameter { name: "flags"; type: "QVariantMap" }
+        }
+        Method {
+            name: "unread"
+            type: "bool"
+            Parameter { name: "read"; type: "bool" }
+            Parameter { name: "timestamp"; type: "QDateTime" }
+            Parameter { name: "cutoff"; type: "QDateTime" }
+        }
+        Method {
+            name: "nextCount"
+            type: "int"
+            Parameter { name: "count"; type: "int" }
+            Parameter { name: "previous"; type: "QString" }
+            Parameter { name: "incoming"; type: "QString" }
+            Parameter { name: "sameId"; type: "bool" }
+        }
+        Method {
+            name: "scrollMs"
+            type: "int"
+            Parameter { name: "pixels"; type: "int" }
+        }
+        Method {
+            name: "displayMs"
+            type: "int"
+            Parameter { name: "duration"; type: "int" }
+        }
+    }
+}

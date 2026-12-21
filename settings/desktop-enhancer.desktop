@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Desktop Enhancer
+Name[zh_CN]=桌面增强设置
+GenericName=Desktop Enhancer
+GenericName[zh_CN]=双屏、顶栏和动画
+Comment=Manage window spacing, notifications and energy preferences
+Comment[zh_CN]=调整双屏布局、消息灵动岛和节能选项
+Icon=preferences-desktop-effects
+Exec=desktop-enhancer-settings
+Terminal=false
+Categories=Qt;KDE;Settings;DesktopSettings;
+Keywords=KWin;Plasma;Desktop;Enhancer;
+Keywords[zh_CN]=桌面;增强;灵动岛;留白;圆角;节能;双屏;

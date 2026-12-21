@@ -1,0 +1,3 @@
+plugin islandcore
+typeinfo islandcore.qmltypes
+depends QtQml.Models

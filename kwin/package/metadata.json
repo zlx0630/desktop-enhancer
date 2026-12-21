@@ -1,0 +1,12 @@
+{
+    "KPackageStructure": "KWin/Script",
+    "KPlugin": {
+        "Id": "desktop-enhancer",
+        "Name": "Desktop Enhancer",
+        "Name[zh_CN]": "桌面增强",
+        "Description": "Coordinate window margins, tiling and cross-screen moves.",
+        "Description[zh_CN]": "管理窗口边距、分屏、跨屏移动和动画能效。",
+        "Version": "1.0.0"
+    },
+    "X-Plasma-API": "declarativescript"
+}

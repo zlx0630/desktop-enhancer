@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0">
+    <kcfgfile name=""/>
+    <group name="Appearance">
+        <!-- 每屏玻璃上下内缩，负值保留原有面板背景。 -->
+        <entry name="glassInset" type="Int"><default>-1</default></entry>
+        <entry name="customSize" type="Int"><default>30</default></entry>
+        <entry name="fontSize" type="Int"><default>15</default></entry>
+        <entry name="fixedLength" type="Int"><default>600</default></entry>
+    </group>
+    <group name="Behavior">
+        <entry name="closeAllowed" type="Bool"><default>true</default></entry>
+        <entry name="maxminAllowed" type="Bool"><default>true</default></entry>
+        <entry name="scrollAllowed" type="Bool"><default>true</default></entry>
+    </group>
+</kcfg>

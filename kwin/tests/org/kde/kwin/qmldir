@@ -1,0 +1,4 @@
+module org.kde.kwin
+singleton Workspace 1.0 Workspace.qml
+DBusCall 1.0 DBusCall.qml
+singleton KWin 1.0 KWin.qml

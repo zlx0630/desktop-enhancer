@@ -1,0 +1,16 @@
+{
+    "KPackageStructure": "KWin/Effect",
+    "KPlugin": {
+        "Id": "appflow",
+        "Name": "Open from Task Icon",
+        "Name[zh_CN]": "从任务图标展开",
+        "Description": "Open windows from their task icons and shrink gently on close",
+        "Description[zh_CN]": "从本屏任务图标展开新窗口，关闭时轻微收缩并淡出",
+        "Category": "Window Open/Close Animation",
+        "EnabledByDefault": false,
+        "License": "MIT"
+    },
+    "X-KDE-Ordering": 60,
+    "X-KWin-Exclusive-Category": "toplevel-open-close-animation",
+    "X-Plasma-API": "javascript"
+}

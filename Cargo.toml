@@ -1,0 +1,6 @@
+[workspace]
+resolver = "3"
+members = ["core", "kwin", "plasma", "gaps", "settings"]
+
+[profile.release]
+strip = "debuginfo"

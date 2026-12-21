@@ -1,0 +1,16 @@
+[package]
+name = "desktop-gaps"
+version = "1.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "plasma-window-gaps"
+path = "src/main.rs"
+
+[dependencies]
+desktop-core = { path = "../core" }
+
+[build-dependencies]
+cc = "1"
+pkg-config = "0.3"

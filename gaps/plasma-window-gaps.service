@@ -1,0 +1,14 @@
+[Unit]
+Description=Reserve matching window margins on the Plasma desktop
+PartOf=graphical-session.target
+After=plasma-plasmashell.service
+ConditionEnvironment=WAYLAND_DISPLAY
+
+[Service]
+ExecStart=%h/.local/bin/plasma-window-gaps
+Restart=on-failure
+RestartSec=3
+Slice=app.slice
+
+[Install]
+WantedBy=plasma-workspace.target

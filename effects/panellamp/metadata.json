@@ -1,0 +1,15 @@
+{
+    "KPackageStructure": "KWin/Effect",
+    "KPlugin": {
+        "Id": "panellamp",
+        "Name": "Panel Lamp",
+        "Name[zh_CN]": "顶栏神灯",
+        "Description": "Minimize, restore and raise covered windows using the top panel lamp effect",
+        "Description[zh_CN]": "将窗口收进顶栏图标，还原和置前时从图标展开",
+        "Category": "Appearance",
+        "EnabledByDefault": false,
+        "License": "MIT"
+    },
+    "X-KWin-Exclusive-Category": "minimize",
+    "X-Plasma-API": "javascript"
+}

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Pin Screenshot
+Name[zh_CN]=截图贴图
+Icon=spectacle
+Exec=@CMAKE_INSTALL_PREFIX@/bin/pinshot
+Terminal=false
+StartupNotify=false
+Categories=Utility;
+X-KDE-Shortcuts=Meta+Shift+P

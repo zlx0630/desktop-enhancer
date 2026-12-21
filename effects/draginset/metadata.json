@@ -1,0 +1,12 @@
+{
+  "KPackageStructure": "KWin/Effect",
+  "KPlugin": {
+    "Id": "draginset",
+    "Name": "拖动微倾",
+    "Description": "拖动时轻微缩小，随横向速度倾斜，停下回正。",
+    "Category": "Appearance",
+    "EnabledByDefault": false,
+    "Version": "1.1"
+  },
+  "X-Plasma-API": "javascript"
+}

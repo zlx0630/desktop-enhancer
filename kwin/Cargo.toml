@@ -1,0 +1,15 @@
+[package]
+name = "desktop-kwin"
+version = "1.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+cxx = "1.0"
+desktop-core = { path = "../core" }
+
+[build-dependencies]
+cxx-build = "1.0"
