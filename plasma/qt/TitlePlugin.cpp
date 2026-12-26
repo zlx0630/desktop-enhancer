@@ -2,6 +2,7 @@
 #include <QDBusConnection>
 #include <QGuiApplication>
 #include <QQmlExtensionPlugin>
+#include <QQuickWindow>
 #include <QWindow>
 #include <qqml.h>
 
@@ -50,6 +51,10 @@ public:
         qmlRegisterType<PanelOsd>(uri, 1, 0, "PanelOsd");
     }
     void initializeEngine(QQmlEngine *engine, const char *) override {
+        // 让 Plasma 延迟创建的日历、托盘和启动器直接使用原生文字，避免逐个遍历、重绑列表项。
+        if (QGuiApplication::applicationName() == QStringLiteral("plasmashell")) {
+            QQuickWindow::setTextRenderType(QQuickWindow::NativeTextRendering);
+        }
         initializePanelBackdrop(engine);
     }
 };

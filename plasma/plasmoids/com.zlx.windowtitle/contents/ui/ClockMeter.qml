@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Shapes
 import org.kde.kirigami as Kirigami
 import "core" as Core
+import "../../../../../desktop-enhancer/glass" as Material
 
 // 在时钟上方绘制，不修改时钟的布局、日历和未读消息入口。
 Item {
@@ -115,7 +116,7 @@ Item {
                 }
             }
         }
-        Text {
+        Material.GlassText {
             id: label
             anchors.left: symbol.right
             anchors.leftMargin: 7
@@ -147,13 +148,12 @@ Item {
                 }
             }
         }
-        Text {
+        Material.GlassText {
             id: number
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             text: meter.percent + "%"
             font.pixelSize: meter.compact ? 12 : 13
-            font.weight: Font.DemiBold
             font.features: ({"tnum": 1})
             color: "#fff6fb"
         }

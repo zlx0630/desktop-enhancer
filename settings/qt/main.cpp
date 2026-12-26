@@ -2,6 +2,7 @@
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
+#include <QQuickWindow>
 #include <QIcon>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -45,6 +46,8 @@ private:
 
 int main(int argc, char **argv) {
     QGuiApplication app(argc,argv);
+    // 设置窗口沿用桌面字体，文字渲染与面板保持一致。
+    QQuickWindow::setTextRenderType(QQuickWindow::NativeTextRendering);
     app.setApplicationName("desktop-enhancer-settings");
     app.setDesktopFileName("desktop-enhancer");
     app.setWindowIcon(QIcon::fromTheme("preferences-desktop-effects"));

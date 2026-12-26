@@ -129,15 +129,13 @@ Material.LiquidGlass {
         }
     }
 
-    Text {
+    Material.GlassText {
         id: heading
         x: 22
         y: 16
         text: qsTr("消息")
         color: "#f7f8f9"
-        font.family: Kirigami.Theme.defaultFont.family
         font.pixelSize: 19
-        font.weight: Font.DemiBold
     }
     InsetGlass {
         anchors.left: heading.right
@@ -148,14 +146,12 @@ Material.LiquidGlass {
         radius: 11
         color: "#5540ae8a"
         visible: center.unread > 0
-        Text {
+        Material.GlassText {
             id: countLabel
             anchors.centerIn: parent
             text: center.unread
             color: "#c4ffe7"
-            font.family: Kirigami.Theme.defaultFont.family
             font.pixelSize: 13
-            font.weight: Font.DemiBold
         }
     }
     InsetGlass {
@@ -167,13 +163,11 @@ Material.LiquidGlass {
         radius: 15
         color: allHit.pressed ? "#506ad6af" : allHit.containsMouse ? "#356ad6af" : "#186ad6af"
         visible: center.unread > 0
-        Text {
+        Material.GlassText {
             id: allLabel
             anchors.centerIn: parent
             text: qsTr("全部已读")
-            font.family: Kirigami.Theme.defaultFont.family
             font.pixelSize: 14
-            font.styleName: "Medium"
             color: "#aff5da"
         }
         MouseArea {
@@ -190,14 +184,12 @@ Material.LiquidGlass {
             }
         }
     }
-    Text {
+    Material.GlassText {
         anchors.centerIn: list
         visible: list.count === 0
         text: qsTr("暂无未读消息")
         color: "#e1ebf6"
-        font.family: Kirigami.Theme.defaultFont.family
         font.pixelSize: 15
-        font.styleName: "Regular"
     }
     ListView {
         id: list
@@ -252,7 +244,7 @@ Material.LiquidGlass {
                 Item {
                     width: parent.width
                     height: 20
-                    Text {
+                    Material.GlassText {
                         anchors.left: parent.left
                         anchors.right: stamp.left
                         anchors.rightMargin: 12
@@ -261,11 +253,9 @@ Material.LiquidGlass {
                         textFormat: Text.PlainText
                         elide: Text.ElideRight
                         color: "#e1ebf6"
-                        font.family: Kirigami.Theme.defaultFont.family
                         font.pixelSize: 13
-                        font.styleName: "Medium"
                     }
-                    Text {
+                    Material.GlassText {
                         id: stamp
                         anchors.right: parent.right
                         anchors.rightMargin: card.unread ? 16 : 0
@@ -273,9 +263,7 @@ Material.LiquidGlass {
                         text: Qt.formatDateTime(card.timestamp,
                               Qt.formatDate(card.timestamp) === Qt.formatDate(new Date()) ? "HH:mm" : "M/d HH:mm")
                         color: "#d8e1ed"
-                        font.family: Kirigami.Theme.defaultFont.family
                         font.pixelSize: 12
-                        font.styleName: "Regular"
                     }
                     Rectangle {
                         anchors.right: parent.right
@@ -287,7 +275,7 @@ Material.LiquidGlass {
                         color: "#83f1c7"
                     }
                 }
-                Text {
+                Material.GlassText {
                     width: parent.width
                     text: center.adapter.plain(card.model.summary)
                     visible: !!text && text !== card.model.applicationName
@@ -296,11 +284,9 @@ Material.LiquidGlass {
                     maximumLineCount: card.expanded ? 2147483647 : 1
                     elide: Text.ElideRight
                     color: "#f4f5f6"
-                    font.family: Kirigami.Theme.defaultFont.family
-                    font.weight: Font.DemiBold
                     font.pixelSize: 16
                 }
-                Text {
+                Material.GlassText {
                     width: parent.width
                     text: center.adapter.plain(card.model.body)
                     visible: !!text
@@ -309,9 +295,7 @@ Material.LiquidGlass {
                     maximumLineCount: card.expanded ? 2147483647 : 2
                     elide: Text.ElideRight
                     color: "#e3eaf4"
-                    font.family: Kirigami.Theme.defaultFont.family
                     font.pixelSize: 15
-                    font.styleName: "Regular"
                     lineHeight: 1.14
                 }
             }

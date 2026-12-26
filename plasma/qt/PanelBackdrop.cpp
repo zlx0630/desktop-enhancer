@@ -313,6 +313,18 @@ public:
         QDBusConnection::sessionBus().send(message);
     }
 
+    /**
+     * 只向窗口管理器发送本屏可见应用图标的位置，不传应用标识和图像。
+     * @param boxes 每四个整数为一个面板内的逻辑像素矩形，空列表清除旧范围
+     */
+    Q_INVOKABLE void publishTrayIcons(const QList<int> &boxes) {
+        if (!window || !window->screen()) return;
+        auto message = QDBusMessage::createTargetedSignal(QStringLiteral("org.kde.KWin"),
+            QStringLiteral("/DesktopEnhancer"), QStringLiteral("com.zlx.Desktop.Optics"), QStringLiteral("TrayIcons"));
+        message << window->screen()->name() << QVariant::fromValue(boxes);
+        QDBusConnection::sessionBus().send(message);
+    }
+
 signals:
     void panelChanged();
     void enabledChanged();

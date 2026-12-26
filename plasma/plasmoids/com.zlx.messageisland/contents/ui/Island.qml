@@ -149,7 +149,7 @@ Item {
             source: island.iconName
             fallback: "notifications"
         }
-        Text {
+        Material.GlassText {
             id: sender
             anchors.left: icon.right
             anchors.leftMargin: 8
@@ -159,8 +159,6 @@ Item {
             textFormat: Text.PlainText
             color: "white"
             elide: Text.ElideRight
-            font.family: Kirigami.Theme.defaultFont.family
-            font.weight: Font.DemiBold
             font.pixelSize: island.textSize
         }
         Item {
@@ -171,7 +169,7 @@ Item {
             anchors.rightMargin: 10
             height: parent.height
             clip: true
-            Text {
+            Material.GlassText {
                 id: bodyText
                 objectName: "bodyText"
                 width: Math.max(0, parent.width)
@@ -181,8 +179,6 @@ Item {
                 maximumLineCount: 1
                 elide: Text.ElideRight
                 color: "#f6fbff"
-                font.family: Kirigami.Theme.defaultFont.family
-                font.styleName: "Regular"
                 font.pixelSize: island.textSize
             }
         }
@@ -195,7 +191,7 @@ Item {
             height: 14
             color: "#62e2f5ff"
         }
-        Text {
+        Material.GlassText {
             id: stamp
             anchors.right: parent.right
             anchors.rightMargin: island.compact ? 0 : 15
@@ -204,8 +200,6 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             color: "#f0f9ff"
             text: island.amount > 1 ? island.amount + " 条" : island.timeText
-            font.family: Kirigami.Theme.defaultFont.family
-            font.styleName: "Regular"
             font.pixelSize: island.textSize - 1
         }
     }
@@ -231,7 +225,7 @@ Item {
                 width: 5
                 policy: Controls.ScrollBar.AsNeeded
             }
-            Text {
+            Material.GlassText {
                 id: detail
                 objectName: "messageDetail"
                 width: Math.max(0, detailView.width - 9)
@@ -239,8 +233,6 @@ Item {
                 textFormat: Text.PlainText
                 Kirigami.Theme.colorSet: Kirigami.Theme.Tooltip
                 color: Kirigami.Theme.textColor
-                font.family: Kirigami.Theme.defaultFont.family
-                font.styleName: "Regular"
                 font.pixelSize: 15
                 wrapMode: Text.Wrap
             }

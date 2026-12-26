@@ -22,6 +22,7 @@ add_test(NAME rust-rules COMMAND "${CARGO}" test --locked --workspace --target-d
 set(GLASS_DIR "${CMAKE_BINARY_DIR}/desktop-enhancer/glass")
 configure_file(glass/LiquidGlass.qml "${GLASS_DIR}/LiquidGlass.qml" COPYONLY)
 configure_file(glass/GlassLayer.qml "${GLASS_DIR}/GlassLayer.qml" COPYONLY)
+configure_file(glass/GlassText.qml "${GLASS_DIR}/GlassText.qml" COPYONLY)
 configure_file(glass/state/qmldir "${GLASS_DIR}/state/qmldir" COPYONLY)
 configure_file(glass/state/Optics.qml "${GLASS_DIR}/state/Optics.qml" COPYONLY)
 configure_file(glass/palette/qmldir "${GLASS_DIR}/palette/qmldir" COPYONLY)
@@ -44,7 +45,7 @@ install(TARGETS islandglass LIBRARY DESTINATION share/desktop-enhancer/glass/blu
 install(DIRECTORY glass/blur/ DESTINATION share/desktop-enhancer/glass/blur COMPONENT window-switcher)
 install(DIRECTORY glass/state/ DESTINATION share/desktop-enhancer/glass/state COMPONENT window-switcher)
 install(DIRECTORY glass/palette/ DESTINATION share/desktop-enhancer/glass/palette COMPONENT window-switcher)
-install(FILES glass/LiquidGlass.qml glass/GlassLayer.qml "${GLASS_DIR}/liquid.frag.qsb"
+install(FILES glass/LiquidGlass.qml glass/GlassLayer.qml glass/GlassText.qml "${GLASS_DIR}/liquid.frag.qsb"
     DESTINATION share/desktop-enhancer/glass COMPONENT window-switcher)
 add_subdirectory(kwin)
 add_subdirectory(plasma)
@@ -60,8 +61,8 @@ string(JSON SWITCHER_ID GET "${SWITCHER_METADATA}" KPlugin Id)
 set(SWITCHER_DIR "share/kwin/tabbox/${SWITCHER_ID}")
 install(DIRECTORY "${SWITCHER_SOURCE}/" DESTINATION "${SWITCHER_DIR}" COMPONENT window-switcher)
 
-# 2. KWin 分别缓存布局与材质。仅为共享 QML 的地址附加布局标识，模糊插件沿用原路径。
+# 2. KWin 会缓存已读过的共享目录。新字形组件随布局安装，避免热切换时查找新增文件失败。
 file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/tabbox/material/qmldir"
-    CONTENT "LiquidGlass 1.0 ../../../../../desktop-enhancer/glass/LiquidGlass.qml?layout=${SWITCHER_ID}\n")
-install(FILES "${CMAKE_BINARY_DIR}/tabbox/material/qmldir"
+    CONTENT "LiquidGlass 1.0 ../../../../../desktop-enhancer/glass/LiquidGlass.qml?layout=${SWITCHER_ID}\nGlassText 1.0 GlassText.qml\n")
+install(FILES "${CMAKE_BINARY_DIR}/tabbox/material/qmldir" glass/GlassText.qml
     DESTINATION "${SWITCHER_DIR}/contents/material" COMPONENT window-switcher)

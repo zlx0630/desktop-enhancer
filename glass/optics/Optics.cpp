@@ -10,6 +10,7 @@
 #include <opengl/glshadermanager.h>
 #include <opengl/gltexture.h>
 #include <opengl/glvertexbuffer.h>
+#include <scene/scene.h>
 #include <wayland/surface.h>
 
 #include <QColor>
@@ -17,9 +18,11 @@
 #include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
 #include <QJsonDocument>
+#include <QRegion>
 #include <QScopedValueRollback>
 #include <QWindow>
 #include <algorithm>
+#include <array>
 
 namespace KWin {
 namespace {
@@ -74,6 +77,8 @@ struct Frame {
     Rect bounds;
     float radius = 12;
     QVarLengthArray<Patch, 12> patches;
+    // 按横坐标排序的顶栏分段，依次记录右边界、取样左右端点和取样行。
+    QVarLengthArray<std::array<GLfloat, 4>, 8> sections;
 };
 
 /**
@@ -165,10 +170,15 @@ class Optics final : public OffscreenEffect {
     Q_PROPERTY(qulonglong scratchBytes READ scratchBytes)
     Q_PROPERTY(qulonglong drawCount READ drawCount)
     Q_PROPERTY(qulonglong switcherDrawCount READ switcherDrawCount)
+    Q_PROPERTY(int trayRegionCount READ trayRegionCount)
     Q_PROPERTY(QString wallpaperAccents READ wallpaperAccents)
 
-    // 每个输出只保留两个图标区的横向边界，窗口标题和图像均留在原进程。
+    // 标题和任务组只需横向边界，托盘内的应用和系统符号可以交错排列。
     QHash<QString, QVector4D> panelIcons;
+    // 相邻的应用槽位由区域合并，空托盘不保留旧坐标。
+    QHash<QString, QRegion> trayIcons;
+    // 保留上次绘制的分段位置，时钟跳秒时只补齐该段的重绘范围。
+    QHash<QString, QList<Rect>> panelSections;
     // 仅保存每个输出的主色，壁纸采样及文件访问均由 Plasma 完成。
     QHash<QString, QVector3D> accents;
     quint64 paletteGeneration = 0;
@@ -201,6 +211,9 @@ public:
         QDBusConnection::sessionBus().connect(QStringLiteral("org.kde.plasmashell"),
             QStringLiteral("/DesktopEnhancer"), QStringLiteral("com.zlx.Desktop.Optics"),
             QStringLiteral("PanelIcons"), this, SLOT(updateIcons(QString,int,int,int,int)));
+        QDBusConnection::sessionBus().connect(plasmaService,
+            QStringLiteral("/DesktopEnhancer"), QStringLiteral("com.zlx.Desktop.Optics"),
+            QStringLiteral("TrayIcons"), this, SLOT(updateTrayIcons(QString,QList<int>)));
         // 2. 先接收换图信号，再异步读取已有面板的颜色，兼容两种启动顺序。
         auto session = QDBusConnection::sessionBus();
         session.connect(plasmaService, palettePath, propertiesInterface, QStringLiteral("PropertiesChanged"),
@@ -208,6 +221,8 @@ public:
         auto *panels = new QDBusServiceWatcher(plasmaService, session, QDBusServiceWatcher::WatchForOwnerChange, this);
         connect(panels, &QDBusServiceWatcher::serviceOwnerChanged, this,
                 [this](const QString &, const QString &, const QString &owner) {
+            trayIcons.clear();
+            panelSections.clear();
             setPalette({});
             if (!owner.isEmpty()) readPalette();
         });
@@ -243,6 +258,14 @@ public:
     }
     quint64 drawCount() const { return draws; }
     quint64 switcherDrawCount() const { return switcherDraws; }
+    /**
+     * @return 所有屏幕合并相邻槽位后的托盘保护区域总数，用于确认重载后面板和特效已同步
+     */
+    int trayRegionCount() const {
+        int count = 0;
+        for (const auto &region : trayIcons) count += region.rectCount();
+        return count;
+    }
     // 只在查询特效信息时格式化各屏颜色，便于核对输入法与面板是否同步。
     QString wallpaperAccents() const {
         QStringList values;
@@ -259,12 +282,20 @@ public:
         // 系统模糊停用时，不允许把清晰的背景直接透给控件。
         blur = effects->isEffectLoaded(QStringLiteral("blur"));
         if (!blur) announce(false);
+        // 同一段共用字色。只有这帧本就要更新其中一部分时才补齐整段，不调度下一帧。
+        if (blur && data.view && data.screen && !data.paint.isEmpty() && data.paint != Region::infinite()) {
+            const auto sections = panelSections.value(data.screen->name());
+            for (const auto &section : sections) {
+                const Rect area = data.view->mapToDeviceCoordinatesAligned(section);
+                if (data.paint.intersects(area)) data.paint += area;
+            }
+        }
         effects->prePaintScreen(data);
     }
 
     bool paintWindow(const RenderTarget &target, const RenderViewport &view, EffectWindow *window,
                      int mask, const Region &damage, WindowPaintData &data) override {
-        // 1. 只准备普通 SDR 输出的几何，等系统模糊完成再读取底图。
+        // 1. 只处理支持的合成目标，等系统模糊完成再读取底图。
         Frame frame;
         if (blur && !current && eligible(target, window, mask, data)) prepare(frame, view, window, damage);
 
@@ -292,9 +323,28 @@ public:
         const QSize size = frame.scratch->image->size();
         QVector4D icons;
         const auto offset = window->pos() - frame.bounds.topLeft();
+        int trayCount = 0;
         if (window->isDock() && window->screen()) {
-            icons = panelIcons.value(window->screen()->name());
+            const auto screen = window->screen()->name();
+            icons = panelIcons.value(screen);
             icons += QVector4D(offset.x(), offset.x(), offset.x(), offset.x());
+            // 与 ink.frag 的托盘数组上限一致。通常所有应用连续排列，只需上传一个矩形。
+            std::array<GLfloat, 32 * 4> boxes;
+            const auto region = trayIcons.value(screen);
+            for (const auto &box : region) {
+                if (trayCount == int(boxes.size() / 4)) break;
+                const int i = 4 * trayCount++;
+                boxes[i] = box.x() + offset.x();
+                boxes[i + 1] = box.y() + offset.y();
+                boxes[i + 2] = boxes[i] + box.width();
+                boxes[i + 3] = boxes[i + 1] + box.height();
+            }
+            if (trayCount) glUniform4fv(ink->uniformLocation("trayIcons[0]"), trayCount, boxes.data());
+        }
+        ink->setUniform("trayCount", trayCount);
+        ink->setUniform("sectionCount", int(frame.sections.size()));
+        if (!frame.sections.isEmpty()) {
+            glUniform4fv(ink->uniformLocation("sections[0]"), frame.sections.size(), frame.sections.front().data());
         }
         // 消息列表的图标列起于卡片内边距，标题行仍需参与反色。
         QRectF preview;
@@ -318,13 +368,13 @@ public:
         ink->setUniform("launcher", frame.launcher ? 1 : 0);
         ink->setUniform("solidSelections", frame.solidSelections ? 1 : 0);
         ink->setUniform("inputBase", frame.candidate ? 0.61f : 0.0f);
-        if (frame.candidate) {
-            // HDR 合成时网页的白色可能远低于纹理满值。按本轮绘制目标的参考白换算亮度平方阈值。
-            const auto &colors = target.colorDescription();
-            const double encoded = colors->transferFunction().whiteNitsToEncoded(colors->referenceLuminance());
-            const float white = encoded > 0.0 && encoded < 1.0 ? float(encoded) : 1.0f;
-            ink->setUniform("candidateThreshold", 0.278f * white * white);
-        }
+        // HDR 下参考白可能远低于纹理满值。按本次绘制目标换算平方亮度，保留候选窗和启动器各自的遮光补偿。
+        const auto &colors = target.colorDescription();
+        const double encoded = colors->transferFunction().whiteNitsToEncoded(colors->referenceLuminance());
+        const float white = encoded > 0.0 && encoded < 1.0 ? float(encoded) : 1.0f;
+        const float threshold = frame.candidate ? 0.278f : (frame.launcher ? 0.35f : 0.223f);
+        ink->setUniform("referenceWhite", white);
+        ink->setUniform("lumaThreshold", threshold * white * white);
         // 只有输入法候选窗由合成器上色，切换器在 QML 里使用同一份色表。
         const auto accent = frame.candidate && window->screen()
             ? accents.value(window->screen()->name()) : QVector3D();
@@ -355,6 +405,30 @@ private Q_SLOTS:
         const QVector4D areas(left, right, start, end);
         if (panelIcons.value(screen) == areas) return;
         panelIcons.insert(screen, areas);
+        repaintPanel(screen);
+    }
+
+    /**
+     * 合并本屏应用图标的相邻矩形，保留中间可反色的系统符号。
+     * @param screen 面板所属的输出名称
+     * @param boxes 面板逻辑坐标下的 x、y、宽和高，空列表表示托盘已清空
+     */
+    void updateTrayIcons(const QString &screen, const QList<int> &boxes) {
+        if (boxes.size() % 4) return;
+        QRegion region;
+        for (qsizetype i = 0; i < boxes.size(); i += 4)
+            region += QRect(boxes[i], boxes[i + 1], boxes[i + 2], boxes[i + 3]);
+        if (trayIcons.value(screen) == region) return;
+        if (region.isEmpty()) trayIcons.remove(screen);
+        else trayIcons.insert(screen, region);
+        repaintPanel(screen);
+    }
+
+    /**
+     * 图标位置变化时只请求对应屏幕上的面板重绘。
+     * @param screen 面板所在输出的名称
+     */
+    void repaintPanel(const QString &screen) {
         for (auto *window : effects->stackingOrder()) {
             if (window->isDock() && window->screen() && window->screen()->name() == screen)
                 effects->addRepaint(window->frameGeometry().rounded());
@@ -446,6 +520,7 @@ private:
         effects->addRepaintFull();
     }
     void release() {
+        panelSections.clear();
         // 帧缓冲先于它引用的纹理析构。
         strip.target.reset();
         popup.target.reset();
@@ -480,7 +555,7 @@ private:
  */
 void Optics::prepare(Frame &frame, const RenderViewport &view, EffectWindow *window, const Region &damage) {
     // 1. 只处理单屏已知的玻璃外形，启动器按较低分辨率采样，限制总显存。
-    const auto boxes = shapes(window, frame);
+    auto boxes = shapes(window, frame);
     if (boxes.isEmpty()) return;
     for (const auto &box : boxes) frame.bounds = frame.bounds.united(box);
     const auto &bounds = frame.bounds;
@@ -492,6 +567,22 @@ void Optics::prepare(Frame &frame, const RenderViewport &view, EffectWindow *win
                      : (bounds.width() > 1920 || bounds.height() > 1200)) return;
     const auto repaint = damage == Region::infinite() ? Region(bounds) : view.mapFromDeviceCoordinatesContained(damage) & bounds;
     if (repaint.isEmpty() || repaint.rects().size() > 24) return;
+    if (panel && window->screen()) {
+        // 遮罩最多有 24 段。首次布局或只重绘局部时，选每段本帧最大的一块有效底图，避免读到另一屏的旧纹理。
+        std::sort(boxes.begin(), boxes.end(), [](const Rect &a, const Rect &b) { return a.left() < b.left(); });
+        panelSections.insert(window->screen()->name(), boxes);
+        for (const auto &box : std::as_const(boxes)) {
+            Rect sample;
+            for (const auto &dirty : repaint.rects()) {
+                const Rect part = box & dirty;
+                if (!part.isEmpty() && part.width() * part.height() > sample.width() * sample.height()) sample = part;
+            }
+            if (sample.isEmpty()) continue;
+            sample.translate(-bounds.topLeft());
+            frame.sections.append({float(box.right() - bounds.x()), float(sample.left()), float(sample.right()),
+                                   sample.y() + 0.5f * sample.height()});
+        }
+    }
 
     // 2. 着色器首次遇到目标窗口才编译。失败后不再逐帧重试。
     if (!shader) {
@@ -523,7 +614,7 @@ void Optics::prepare(Frame &frame, const RenderViewport &view, EffectWindow *win
     }
     for (const auto &dirty : repaint.rects()) {
         const Rect ambient = reduced(dirty);
-        for (const auto &box : boxes) {
+        for (const auto &box : std::as_const(boxes)) {
             if (dirty.intersects(box)) frame.patches.append({box, dirty, ambient});
         }
     }

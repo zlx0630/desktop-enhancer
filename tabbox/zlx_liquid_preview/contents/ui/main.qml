@@ -208,7 +208,7 @@ KWin.TabBoxSwitcher {
                                         }
                                     }
 
-                                    Text {
+                                    Material.GlassText {
                                         id: captionText
 
                                         Layout.fillWidth: true
@@ -218,14 +218,13 @@ KWin.TabBoxSwitcher {
                                         font.pixelSize: Math.max(17, Math.round(Kirigami.Theme.defaultFont.pixelSize * 1.2))
                                         style: Text.Raised
                                         styleColor: "#8a071527"
-                                        font.weight: row.selected ? Font.DemiBold : Font.Normal
                                         elide: Text.ElideMiddle
                                     }
                                 }
                             }
                         }
 
-                        Text {
+                        Material.GlassText {
                             anchors.centerIn: parent
                             width: parent.width - 24
                             horizontalAlignment: Text.AlignHCenter
@@ -260,7 +259,7 @@ KWin.TabBoxSwitcher {
                                 duration: panel.motionDuration
                                 easing.type: Easing.OutCubic
                             }
-                            active: panel.showPreview && switcher.compositing && !!windowList.currentItem?.windowId
+                            active: panel.showPreview && !!switcher.compositing && !!windowList.currentItem?.windowId
                             sourceComponent: KWin.WindowThumbnail {
                                 wId: windowList.currentItem?.windowId
                             }

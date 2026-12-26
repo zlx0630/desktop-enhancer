@@ -37,21 +37,60 @@ Item {
     property real titleIconWidth: 0
     readonly property vector4d iconAreas: Qt.vector4d(plate.titleBox.x + 7,
         plate.titleBox.x + 7 + titleIconWidth, plate.tasks.x, plate.tasks.right)
+    // 只取顶栏可见网格，折叠菜单属于独立窗口。不同 Plasma 版本可能在容器内再包一层托盘。
+    readonly property GridView trayGrid: {
+        const tray = plate.cells["org.kde.plasma.systemtray"]
+        if (!tray?.visible) return null
+        const applet = tray.applet
+        return applet?.visibleLayout ?? applet?.children?.find(item => item.visibleLayout instanceof GridView)?.visibleLayout ?? null
+    }
+    // 应用图标在面板内的矩形，每四项依次为左上角坐标和宽高，单位为逻辑像素。
+    readonly property list<int> trayIcons: {
+        const content = trayGrid?.contentItem
+        if (!content?.visible) return []
+        // 1. 订阅嵌套容器的位置和滚动偏移，托盘移动、反向排列时仍按实际槽位计算。
+        let x = 0
+        let y = 0
+        for (let item = content; item && item !== glass.panel; item = item.parent) {
+            x += item.x
+            y += item.y
+        }
+        // 2. 保护完整的应用图标和角标。系统小组件与明确使用符号图标的项目继续自适应。
+        const boxes = []
+        for (const slot of content.children) {
+            if (!slot.visible || slot.width <= 0 || slot.height <= 0) continue
+            const type = slot.model?.itemType
+            if (type !== "StatusNotifier" && type !== "BackgroundApp") continue
+            if (slot.model.IconName?.endsWith("-symbolic")) continue
+            boxes.push(Math.round(x + slot.x), Math.round(y + slot.y), Math.round(slot.width), Math.round(slot.height))
+        }
+        return boxes
+    }
     // 仅布局、输出或合成器可用性变化时合并发布。没有定时轮询。
     readonly property bool publishable: ready && Ambient.Optics.registered && !!backdrop?.publishIcons
     onPublishableChanged: if (publishable) publishIcons.restart()
     onIconAreasChanged: if (publishable) publishIcons.restart()
-    readonly property var panelOutput: Window.window?.screen ?? null
+    onTrayIconsChanged: if (publishable) publishIcons.restart()
+    readonly property string panelOutput: Screen.name
     onPanelOutputChanged: if (publishable) publishIcons.restart()
     Timer {
         id: publishIcons
         interval: 0
-        onTriggered: if (glass.publishable) glass.backdrop.publishIcons(glass.iconAreas)
+        onTriggered: {
+            if (!glass.publishable) return
+            glass.backdrop.publishIcons(glass.iconAreas)
+            glass.backdrop.publishTrayIcons?.(glass.trayIcons)
+        }
     }
     readonly property var frames: panel?.children.filter(child =>
         String(child.imagePath ?? "").endsWith("widgets/panel-background")) ?? []
     readonly property bool ready: enabled && !!host && !!panel && frames.length > 0
         && panel.hasOwnProperty("panelMask") && panel.hasOwnProperty("floatingTranslucentItemOffset")
+    // 未安装 MiSans 的桌面保留组件原有字体和渲染方式。
+    readonly property bool hasMiSans: Qt.fontFamilies().includes("MiSans")
+    // 标题和玻璃由同一个小组件创建，等标题完成主题初始化后再绑定字形与前景色。
+    property bool titleReady: false
+    Component.onCompleted: Qt.callLater(() => glass.titleReady = true)
 
     // 原生底图继续负责浮动几何与鼠标命中，只隐藏它的纹理。
     Instantiator {
@@ -203,21 +242,58 @@ Item {
             }
             // 只为这些组件内实际绘制的文本和主题图标设色，保留彩色应用图标。
             property Instantiator ink: Instantiator {
+                active: cell.plugin !== "com.zlx.windowtitle" || glass.titleReady
                 model: cell.foreground ? glass.labels(cell.modelData) : []
                 delegate: QtObject {
                     id: inkItem
                     required property var modelData
+                    // 只接管标题与时钟的字形，不覆盖标题的字号和时钟的自动适配。
+                    readonly property Text panelText: glass.hasMiSans && modelData instanceof Text
+                        && (cell.plugin === "com.zlx.windowtitle" || cell.plugin === "org.kde.plasma.digitalclock")
+                        ? modelData : null
+                    property Binding family: Binding {
+                        target: inkItem.panelText
+                        property: "font.family"
+                        value: "MiSans"
+                        when: !!target
+                    }
+                    property Binding weight: Binding {
+                        target: inkItem.panelText
+                        property: "font.weight"
+                        value: Font.Medium
+                        when: !!target
+                    }
+                    // Qt 会优先匹配继承的 Regular 样式，单改字重仍可能选到常规字形。
+                    property Binding face: Binding {
+                        target: inkItem.panelText
+                        property: "font.styleName"
+                        value: "Medium"
+                        when: !!target
+                    }
+                    // MiSans 行高较小。沿用两种面板原先的时钟字号上限，空间不足时仍由 Plasma 缩小。
+                    property Binding clockSize: Binding {
+                        target: inkItem.panelText
+                        property: "font.pixelSize"
+                        value: glass.inset === 2 ? 19 : 17
+                        when: !!target && cell.plugin === "org.kde.plasma.digitalclock" && target.fontSizeMode === Text.VerticalFit
+                    }
+                    property Binding rendering: Binding {
+                        target: inkItem.panelText
+                        property: "renderType"
+                        value: Text.NativeRendering
+                        when: !!target
+                    }
                     property Binding foreground: Binding {
                         target: inkItem.modelData instanceof Text ? inkItem.modelData : (inkItem.modelData?.Kirigami.Theme ?? null)
                         property: inkItem.modelData instanceof Text ? "color" : "textColor"
                         value: cell.foreground
                         when: !!target
                     }
-                    // 用文字自带的一像素底影分隔亮色壁纸，图标不加阴影，也不用额外的模糊图层。
+                    // 自适应字色已经区分明暗，去掉一像素底影以免深字出现重影。回退到固定浅字时恢复底影。
                     property Binding shadow: Binding {
                         target: inkItem.modelData instanceof Text ? inkItem.modelData : null
                         property: "style"
-                        value: Text.Raised
+                        value: Ambient.Optics.registered ? Text.Normal : Text.Raised
                         when: !!target
                     }
                     property Binding shadowColor: Binding {

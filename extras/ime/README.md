@@ -2,7 +2,7 @@
 
 ## 流光 · 竖排
 
-将 [zlx-glass](zlx-glass) 复制到 `~/.local/share/fcitx5/themes/`，将 `~/.config/fcitx5/conf/classicui.conf` 的 `Theme` 和 `DarkTheme` 都设为 `zlx-glass`。安装 Resource Han Rounded CN 的 Medium 字重后，设置 `Font="Resource Han Rounded CN Medium 12"`。保留原有的竖排、菜单字体、托盘字体和快捷键配置。修改后只需重载 ClassicUI。
+将 [zlx-glass](zlx-glass) 复制到 `~/.local/share/fcitx5/themes/`，将 `~/.config/fcitx5/conf/classicui.conf` 的 `Theme` 和 `DarkTheme` 都设为 `zlx-glass`。候选字和菜单设为 `Font="MiSans Medium, 12"` 和 `MenuFont="MiSans Medium, 12"`，托盘设为 `TrayFont="MiSans Medium, 11"`。逗号让 Pango 把 Medium 识别为字体家族名称的一部分，避免按数值字重选到 Semibold。保留原有的竖排和快捷键配置。修改后只需重载 ClassicUI。
 
 ```sh
 qdbus6 org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1.ReloadAddonConfig classicui

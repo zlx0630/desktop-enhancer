@@ -50,6 +50,7 @@ Item {
                     property var applet: ({plasmoid: {pluginName: "com.zlx.windowtitle"}})
                     implicitWidth: 140
                     implicitHeight: 28
+                    Text { id: titleText; x: 40; text: "CatCursor"; font.pixelSize: 15; font.styleName: "Regular" }
                 }
                 Gap { id: leftGap }
                 Item {
@@ -58,7 +59,14 @@ Item {
                     Layout.topMargin: 9
                     implicitWidth: 112
                     implicitHeight: 24
-                    Text { id: timeText; text: "15:15"; color: "red" }
+                    Text {
+                        id: timeText
+                        text: "15:15"
+                        color: "red"
+                        height: clock.height
+                        fontSizeMode: Text.VerticalFit
+                        font.pixelSize: clock.height + 5
+                    }
                     MouseArea { id: calendar; anchors.fill: parent; hoverEnabled: true }
                 }
                 Item {
@@ -83,9 +91,10 @@ Item {
                 }
                 Item {
                     id: tray
-                    property var applet: ({plasmoid: {pluginName: "org.kde.plasma.systemtray"}})
+                    property var applet: ({plasmoid: {pluginName: "org.kde.plasma.systemtray"}, visibleLayout: trayIcons})
                     implicitWidth: trayIcons.width + 26
                     implicitHeight: 28
+                    Text { id: trayText; text: "EN"; renderType: Text.QtRendering; font.styleName: "Regular" }
                     GridView {
                         id: trayIcons
                         x: 2
@@ -94,7 +103,12 @@ Item {
                         cellWidth: 34
                         cellHeight: 28
                         model: 2
-                        delegate: Item { width: 34; height: 28 }
+                        delegate: Item {
+                            required property int index
+                            property var model: ({itemType: index === 0 ? "StatusNotifier" : "Plasmoid"})
+                            width: 34
+                            height: 28
+                        }
                     }
                     Item { x: trayIcons.width + 4; width: 22; height: 28 }
                 }
@@ -144,6 +158,64 @@ Item {
         Component {
             id: nativeMark
             Item { property string imagePath: "widgets/tabbar"; width: 80; height: 34 }
+        }
+
+        /**
+         * 标题和时钟匹配 Medium 字形，保留原有字号绑定和托盘文字，退出玻璃模式时解除接管。
+         */
+        function test_panelFont() {
+            if (!glass.hasMiSans) skip("未安装 MiSans")
+            tryCompare(glass, "ready", true)
+            for (const label of [titleText, timeText]) {
+                compare(label.fontInfo.family, "MiSans")
+                compare(label.fontInfo.styleName, "Medium")
+                compare(label.fontInfo.weight, Font.Medium)
+                compare(label.renderType, Text.NativeRendering)
+            }
+            compare(titleText.font.pixelSize, 15)
+            compare(trayText.renderType, Text.QtRendering)
+            compare(trayText.font.styleName, "Regular")
+            const previousInset = glass.inset
+            try {
+                glass.inset = 2
+                compare(timeText.font.pixelSize, 19)
+                glass.inset = 1
+                compare(timeText.font.pixelSize, 17)
+                glass.enabled = false
+                tryCompare(titleText, "renderType", Text.QtRendering)
+                compare(titleText.font.styleName, "Regular")
+                compare(timeText.font.pixelSize, clock.height + 5)
+            } finally {
+                glass.inset = previousInset
+                glass.enabled = true
+            }
+            tryCompare(timeText, "renderType", Text.NativeRendering)
+        }
+
+        /**
+         * 托盘图标增减、位置互换和隐藏时，系统符号不能继承应用的豁免区域。
+         */
+        function test_trayIcons() {
+            tryVerify(() => glass.trayIcons.length === 4)
+            const first = trayIcons.itemAtIndex(0)
+            const next = trayIcons.itemAtIndex(1)
+            verify(first && next)
+            try {
+                compare(glass.trayIcons[0], Math.round(first.mapToItem(screen, 0, 0).x))
+                compare(glass.trayIcons[1], Math.round(first.mapToItem(screen, 0, 0).y))
+                compare(glass.trayIcons[2], 34)
+                compare(glass.trayIcons[3], 28)
+                first.model = { itemType: "StatusNotifier", IconName: "network-symbolic" }
+                tryVerify(() => glass.trayIcons.length === 0)
+                next.model = { itemType: "BackgroundApp" }
+                tryVerify(() => glass.trayIcons[0] === Math.round(next.mapToItem(screen, 0, 0).x))
+                tray.visible = false
+                tryVerify(() => glass.trayIcons.length === 0)
+            } finally {
+                tray.visible = true
+                first.model = { itemType: "StatusNotifier" }
+                next.model = { itemType: "Plasmoid" }
+            }
         }
 
         function test_lateIndicator() {
