@@ -22,6 +22,67 @@ Shape {
         child => child.imagePath === "widgets/tasks" && child.isHovered !== undefined) ?? null
     readonly property bool hovered: !!icon && !!task?.visible && !!task.containsMouse
         && !task.model?.IsStartup && !task.tasksRoot?.dragSource
+    // 观察 Plasma 现有的鼠标左键处理器，菜单、拖动和点击仍由任务管理器接收。
+    property TapHandler primaryTap: null
+    onTaskChanged: primaryTap = task?.data.find(item => item instanceof TapHandler
+        && item.acceptedButtons === Qt.LeftButton && (item.acceptedDevices & PointerDevice.Mouse)) ?? null
+    readonly property bool pressed: hovered && !showingDesktop && !!primaryTap?.pressed
+        && Kirigami.Units.shortDuration > 0
+    // 仅按住时压低图标，松开时短暂回弹。取消悬停或开始拖动则立即卸力。
+    property real pressure: pressed ? 1 : 0
+    Behavior on pressure {
+        enabled: glow.hovered && !glow.showingDesktop && Kirigami.Units.shortDuration > 0
+        NumberAnimation {
+            duration: Math.round(Kirigami.Units.shortDuration * (glow.pressed ? 0.62 : 1.5))
+            easing.type: glow.pressed ? Easing.OutCubic : Easing.OutBack
+            easing.overshoot: 1.15
+        }
+    }
+    /**
+     * 任务从最小化恢复时通知本屏选中底图，不改变焦点
+     */
+    signal restored()
+    /**
+     * 初次创建委托只读取状态，防止面板重载或任务增减时误播收起动画
+     */
+    property bool initialized: false
+    readonly property bool minimized: !!task?.model?.IsMinimized
+    /**
+     * 仅响应仍在当前面板上显示的窗口，拖动或展示桌面时取消反馈
+     */
+    property bool showingDesktop: false
+    readonly property bool reactive: initialized && !!icon && !!task?.visible && !showingDesktop
+        && !task.tasksRoot?.dragSource && !task.model?.IsLauncher && !task.model?.IsStartup
+        && Kirigami.Units.shortDuration > 0
+    /**
+     * 收起末段由落点动画写入的缩小比例，取消或结束后归零
+     */
+    property real compression: 0
+    Component.onCompleted: initialized = true
+    onReactiveChanged: if (!reactive) landing.stop()
+    onMinimizedChanged: {
+        // 1. 反向还原时先撤销尚未落下的按压，避免图标在窗口展开后又缩小。
+        landing.stop()
+        if (!reactive) return
+        // 2. 最小化在末段轻压图标，恢复时让选中底图从图标中心铺开。
+        if (minimized) landing.start()
+        else restored()
+    }
+    SequentialAnimation {
+        id: landing
+        PauseAnimation { duration: Math.round(Kirigami.Units.shortDuration * 1.2) }
+        NumberAnimation {
+            target: glow; property: "compression"; to: 0.085
+            duration: Math.round(Kirigami.Units.shortDuration * 0.65)
+            easing.type: Easing.InOutQuad
+        }
+        NumberAnimation {
+            target: glow; property: "compression"; to: 0
+            duration: Kirigami.Units.shortDuration
+            easing.type: Easing.OutCubic
+        }
+        onStopped: glow.compression = 0
+    }
     visible: !!task && opacity > 0
     opacity: hovered ? 1 : 0
     Behavior on opacity {
@@ -31,8 +92,8 @@ Shape {
     Binding {
         target: glow.icon
         property: "scale"
-        when: !!glow.icon && glow.visible
-        value: 1 + 0.1 * glow.opacity
+        when: !!glow.icon && (glow.visible || glow.compression > 0)
+        value: (1 + 0.1 * glow.opacity) * (1 - glow.compression) * (1 - 0.11 * glow.pressure)
         restoreMode: Binding.RestoreBindingOrValue
     }
     // 保留原生最小化、活动及提醒底图，只替换鼠标悬停绘制。
@@ -49,7 +110,7 @@ Shape {
     height: width
     x: (taskList?.x ?? 0) + (task?.x ?? 0) + ((task?.width ?? 0) - width) / 2
     y: (taskList?.y ?? 0) + (task?.y ?? 0) + (task?.height ?? 0) - height - 1
-    transform: Scale { origin.y: glow.height; yScale: 0.42 }
+    transform: Scale { origin.y: glow.height; yScale: 0.42 + 0.16 * glow.pressure }
     ShapePath {
         strokeWidth: -1
         fillGradient: RadialGradient {

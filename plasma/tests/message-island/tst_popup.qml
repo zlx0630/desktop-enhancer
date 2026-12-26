@@ -28,7 +28,14 @@ Item {
             for (let i = 0; i < 3; ++i) {
                 popup.toggle()
                 tryCompare(popup, "opened", true)
-                verify(findChild(popup.item.mainItem, "messages"))
+                // 重开后只由最外层申请模糊，内层按钮沿用同一块无描边玻璃。
+                const list = findChild(popup.item.mainItem, "messages")
+                const action = findChild(popup.item.mainItem, "markAll")
+                verify(list && action)
+                compare(list.parent.blurWindow, true)
+                compare(list.parent.outlined, false)
+                compare(action.parent.blurWindow, false)
+                compare(action.parent.outlined, false)
                 compare(history.window, popup.item)
                 popup.toggle()
                 tryCompare(popup, "item", null)

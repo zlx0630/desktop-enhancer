@@ -95,11 +95,26 @@ public:
         emit glassEnabledChanged();
     }
 
-    /** Plasma 的悬浮面板会自行补回浮动偏移，遮罩坐标相对原生底图。 */
-    Q_INVOKABLE QRegion glassMask(const QRectF &bounds, qreal radius) const {
-        QPainterPath shape;
-        shape.addRoundedRect(bounds, radius, radius);
-        return QRegion(shape.toFillPolygon().toPolygon());
+    /**
+     * 按分段玻璃的实际外框合并模糊遮罩，间隔保留透明。
+     * @param sections 每段在面板中的逻辑矩形，含时钟当前展开宽度
+     * @param radius 圆角半径上限，窄图标不超过自身短边的一半
+     * @param offset Plasma 提交遮罩时会自动补回的浮动偏移
+     * @return 本屏的有效圆角区域，没有有效分段时为空
+     */
+    Q_INVOKABLE QRegion glassMask(const QVariantList &sections, qreal radius, const QPointF &offset) const {
+        QRegion mask;
+        for (const auto &section : sections) {
+            // 1. 抵消原生偏移，与 LiquidGlass 使用相同的逻辑半径。
+            const auto box = section.toRectF().translated(-offset);
+            if (box.isEmpty()) continue;
+            const auto corner = qMin(radius, qMin(box.width(), box.height()) / 2);
+            // 2. 仅合并实际着色的区域，托盘图标之间不产生连续的模糊条。
+            QPainterPath path;
+            path.addRoundedRect(box, corner, corner);
+            mask += QRegion(path.toFillPolygon().toPolygon());
+        }
+        return mask;
     }
     uint windowRevision() const { return revision; }
 

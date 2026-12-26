@@ -16,13 +16,14 @@ struct EdgePlan {
 /// @param gap 统一配置提供的窗口边距，单位为逻辑像素。
 /// @return 按 GtkLayerShellEdge 顺序排列的四边预留量。
 fn layout(model: &[u8], gap: i32) -> EdgePlan {
-    let inset = match model {
-        b"24576" | b"eDP-2" => 2,
-        b"27B30H" | b"DP-1" => 1,
+    // 扣除顶栏玻璃下沿的透明区域，与 PanelGlass.qml 的 air（glassInset + 1）保持一致。
+    let panel_air = match model {
+        b"24576" | b"eDP-2" => 3,
+        b"27B30H" | b"DP-1" => 2,
         _ => 0,
     };
     EdgePlan {
-        px: [gap, gap, gap - inset, gap],
+        px: [gap, gap, gap - panel_air, gap],
     }
 }
 
@@ -78,20 +79,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn original_panel_offsets() {
+    fn visible_margins_match_below_both_panels() {
         for model in [b"24576", b"eDP-2"] {
-            assert_eq!(layout(model, 6).px, [6, 6, 4, 6]);
+            assert_eq!(layout(model, 6).px, [6, 6, 3, 6]);
         }
         for model in [b"27B30H".as_slice(), b"DP-1"] {
-            assert_eq!(layout(model, 6).px, [6, 6, 5, 6]);
+            assert_eq!(layout(model, 6).px, [6, 6, 4, 6]);
         }
     }
 
     #[test]
     fn model_arrival_and_custom_gaps() {
         assert_eq!(layout(b"", 4).px, [4; 4]);
-        assert_eq!(layout(b"24576", 4).px, [4, 4, 2, 4]);
-        assert_eq!(layout(b"DP-1", 8).px, [8, 8, 7, 8]);
+        assert_eq!(layout(b"24576", 4).px, [4, 4, 1, 4]);
+        assert_eq!(layout(b"DP-1", 8).px, [8, 8, 6, 8]);
         assert_eq!(layout(b"Virtual-1", 8).px, [8; 4]);
     }
 

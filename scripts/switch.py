@@ -17,7 +17,9 @@ OLD = ("fitwindowmargins", "floatingtiles", "raiseonscreenchange", "followcrosss
 NAME = "desktop-enhancer"
 FLAGS = {**{old: "false" for old in OLD}, NAME: "true"}
 EFFECTS = ("draginset", "screenpass", "softfocusrise", "wallfocus")
+GLASS = "share/desktop-enhancer/glass"
 PARTS = (
+    GLASS,
     "lib/desktop-enhancer/libdesktop_plasma_runtime.so",
     "bin/desktop-enhancer", "bin/desktop-enhancer-settings", "bin/plasma-window-gaps",
     "share/applications/desktop-enhancer.desktop",
@@ -114,6 +116,9 @@ def restore(backup):
     removed = backup/"rollback"
     removed.mkdir()
     for rel in PARTS:
+        # 旧备份没有管理共享材质，回退时不动后来安装的切换器资源。
+        if rel == GLASS and not state.get("sharedGlass"):
+            continue
         old = backup/"files"/rel
         path = LOCAL/rel
         if old.exists():
@@ -169,7 +174,7 @@ def install(stage):
             copy_part(path,backup/"files"/rel)
         copy_part(stage/rel,backup/"incoming"/rel)
     loaded=run("qdbus6","org.kde.KWin","/Effects","org.kde.kwin.Effects.loadedEffects").splitlines()
-    (backup/"before.json").write_text(json.dumps({"flags":flags,"effects":sorted(set(loaded)&set(EFFECTS))}))
+    (backup/"before.json").write_text(json.dumps({"flags":flags,"effects":sorted(set(loaded)&set(EFFECTS)),"sharedGlass":True}))
 
     # 3. 切换并核对两个面板共享库。异常时恢复之前的脚本和文件。
     try:

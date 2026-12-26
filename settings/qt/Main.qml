@@ -2,6 +2,8 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import org.kde.kirigami as Kirigami
+import "../../glass" as Material
 
 ApplicationWindow {
     id: app
@@ -12,10 +14,32 @@ ApplicationWindow {
     minimumHeight: 560
     visible: true
     title: qsTr("桌面增强设置")
-    color: "#191e24"
-    readonly property color accent: "#8ee3c1"
-    readonly property color primary: "#ebf0f4"
-    readonly property color secondary: "#afbac4"
+    color: "transparent"
+    readonly property color accent: "#9cebcf"
+    readonly property color selected: surface.selectionColor(1, accent)
+    readonly property color primary: "#f5f8ff"
+    readonly property color secondary: "#cfdae9"
+    // 整个窗口只申请一个模糊区域。等后端确认开关后再切换，草稿不影响桌面。
+    background: Material.LiquidGlass {
+        id: surface
+        radius: 0
+        outlined: false
+        glint: 0.5
+        blurWindow: Qt.platform.pluginName === "wayland" && Qt.resolvedUrl(".").toString().startsWith("file:")
+        settled: app.saved?.blur ?? false
+        density: frosted && settled ? 0.84 : 0.97
+    }
+    // 侧栏和设置分组只叠加柔光，不重复染深底色或申请窗口模糊。
+    component InsetGlass: Material.LiquidGlass {
+        outlined: false
+        glint: 0.45
+        radius: 16
+        color: "#10ffffff"
+        Behavior on color {
+            enabled: Kirigami.Units.shortDuration > 0
+            ColorAnimation { duration: Kirigami.Units.shortDuration }
+        }
+    }
     /**
      * 已读快照用于保存前校验。草稿单独维护，切换分组时保留。
      */
@@ -99,11 +123,12 @@ ApplicationWindow {
         padding: 10
         horizontalPadding: 20
         opacity: enabled ? 1 : 0.48
-        background: Rectangle {
-            radius: 9
+        background: InsetGlass {
+            radius: height / 2
+            border.width: parent.visualFocus ? 1 : 0
             border.color: parent.visualFocus ? "white" : "transparent"
             color: parent.primaryAction ? (parent.hovered ? "#aff2d9" : app.accent)
-                                        : (parent.hovered ? "#404b55" : "#323b45")
+                                        : (parent.hovered ? "#35e4f4ff" : "#1ee4f4ff")
         }
         contentItem: Text {
             color: parent.primaryAction ? "#15382e" : app.primary
@@ -115,11 +140,30 @@ ApplicationWindow {
     RowLayout {
         anchors.fill: parent
         spacing: 0
-        Rectangle {
+        InsetGlass {
             Layout.preferredWidth: 192
             Layout.fillHeight: true
-            color: "#20262e"
+            radius: 0
+            color: "#0cffffff"
+            // 高光跟随选中按钮的实际位置，不参与布局，连续切换从当前帧继续。
+            InsetGlass {
+                readonly property Item current: navItems.count > app.page ? navItems.itemAt(app.page) : null
+                enabled: false
+                visible: !!current
+                x: navigation.x + (current?.x ?? 0)
+                y: navigation.y + (current?.y ?? 0)
+                width: current?.width ?? 0
+                height: current?.height ?? 0
+                radius: 14
+                glint: 0.65
+                color: selectionColor(1, "#384cc69f")
+                Behavior on y {
+                    enabled: app.visible && Kirigami.Units.shortDuration > 0
+                    NumberAnimation { duration: Kirigami.Units.shortDuration; easing.type: Easing.OutCubic }
+                }
+            }
             ColumnLayout {
+                id: navigation
                 anchors.fill: parent
                 anchors.margins: 14
                 spacing: 6
@@ -132,6 +176,7 @@ ApplicationWindow {
                     Text { text:"桌面增强"; color:app.primary; font.pixelSize:19; font.weight:Font.DemiBold }
                 }
                 Repeater {
+                    id: navItems
                     model: app.pages
                     delegate: Button {
                         id: nav
@@ -143,14 +188,14 @@ ApplicationWindow {
                         text: modelData.title
                         onClicked: app.page = index
                         background: Rectangle {
-                            radius: 9
-                            color: nav.selected ? "#2c4844" : nav.hovered ? "#2b333c" : "transparent"
-                            border.color: nav.visualFocus ? app.accent : "transparent"
+                            radius: 14
+                            color: nav.hovered && !nav.selected ? "#15e4f4ff" : "transparent"
+                            border.color: nav.visualFocus ? app.selected : "transparent"
                         }
                         contentItem: RowLayout {
                             spacing: 10
-                            LineIcon { Layout.leftMargin:8; drawing:nav.modelData.icon; ink:nav.selected ? app.accent : app.secondary; Layout.preferredWidth:20; Layout.preferredHeight:20 }
-                            Text { text:nav.text; color: nav.selected ? app.accent : app.primary; font.pixelSize:15; Layout.fillWidth:true }
+                            LineIcon { Layout.leftMargin:8; drawing:nav.modelData.icon; ink:nav.selected ? app.primary : app.secondary; Layout.preferredWidth:20; Layout.preferredHeight:20 }
+                            Text { text:nav.text; color: nav.selected ? app.primary : app.secondary; font.weight:nav.selected ? Font.DemiBold : Font.Normal; font.pixelSize:15; Layout.fillWidth:true }
                         }
                     }
                 }
@@ -180,10 +225,9 @@ ApplicationWindow {
                     width: scroll.width - 10
                     enabled: !!app.draft && !app.busy
                     spacing: 8
-                    Rectangle {
+                    InsetGlass {
                         visible: app.page === 0
-                        color: "#252d36"
-                        radius: 13
+                        color: "#155fe5ce"
                         Layout.fillWidth: true
                         Layout.preferredHeight: 126
                         RowLayout {
@@ -231,14 +275,14 @@ ApplicationWindow {
                                                 x: slider.leftPadding + slider.visualPosition * (slider.availableWidth - width)
                                                 y: (slider.height - height) / 2
                                                 implicitWidth: 17; implicitHeight: 17; radius: 9
-                                                color: slider.pressed ? "white" : app.accent
-                                                border.color: slider.visualFocus ? "white" : "#75beaa"
+                                                color: slider.pressed ? "white" : app.selected
+                                                border.color: slider.visualFocus ? "white" : Qt.tint(app.selected, "#42ffffff")
                                             }
                                             background: Rectangle {
                                                 x:slider.leftPadding; y:(slider.height-height)/2
                                                 implicitWidth:100; implicitHeight:5; height:5
                                                 width:slider.availableWidth; radius:3; color:"#52616e"
-                                                Rectangle { width:slider.visualPosition*parent.width; height:parent.height; radius:3; color:app.accent }
+                                                Rectangle { width:slider.visualPosition*parent.width; height:parent.height; radius:3; color:app.selected }
                                             }
                                             Accessible.name:modelData[1]
                                             value: (modelData[0]==="gap" ? app.draft?.options.gap : app.draft?.radius) ?? from
@@ -252,14 +296,13 @@ ApplicationWindow {
                     }
                     Repeater {
                         model: app.pages[app.page].rows
-                        delegate: Rectangle {
+                        delegate: InsetGlass {
                             id: row
                             required property var modelData
                             readonly property string key: modelData[0]
                             Layout.fillWidth:true
                             Layout.preferredHeight: Math.max(74, labels.implicitHeight+22)
-                            radius:12
-                            color: option.hovered ? "#2c3640" : "#252d36"
+                            color: option.hovered || option.visualFocus ? "#1ce1f2ff" : "#10e6f3ff"
                             RowLayout {
                                 anchors.fill: parent
                                 anchors.leftMargin: 18; anchors.rightMargin: 14
@@ -279,12 +322,12 @@ ApplicationWindow {
                                     indicator: Rectangle {
                                         x:option.leftPadding; y:(option.height-height)/2
                                         implicitWidth:42; implicitHeight:24; radius:12
-                                        color:option.checked ? app.accent : "#56616d"
+                                        color:option.checked ? app.selected : "#56616d"
                                         border.color:option.visualFocus ? "white" : "transparent"
                                         Rectangle {
                                             x:3+option.visualPosition*18; y:3
                                             width:18;height:18;radius:9
-                                            color:option.checked ? "#17372e" : "white"
+                                            color:option.checked ? (surface.wallpaperAccent.a > 0 ? surface.selectionInk : "#17372e") : "white"
                                         }
                                     }
                                 }

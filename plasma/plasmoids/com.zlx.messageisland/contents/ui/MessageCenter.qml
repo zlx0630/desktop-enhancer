@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import "../../../../../desktop-enhancer/glass" as Material
 import "core" as Core
 import org.kde.kitemmodels as Models
 import QtQuick.Controls as Controls
@@ -7,7 +8,7 @@ import org.kde.kirigami as Kirigami
 import org.kde.notificationmanager as NM
 
 // 主屏时钟下的未读列表。只在展开时创建列表项，不另外保存通知内容。
-Rectangle {
+Material.LiquidGlass {
     id: center
     Core.IslandCore { id: rules }
     // 由主屏适配器提供图标和纯文本转换
@@ -26,16 +27,28 @@ Rectangle {
     property real exitTime: 0
     // 卡片滑出后，整个面板向顶部收起
     readonly property real collapse: Math.max(0, (exitTime - 310) / 180)
-    // 原生模糊成功前使用不透明底色
-    property bool frosted: false
+    // 弹窗完全展开时提交一次圆角模糊，退场时恢复原背景
+    blurWindow: true
+    settled: opened && reveal === 1 && collapse === 0
+    outlined: false
+    glint: 0.76
+    density: frosted ? 0.8 : 0.94
+    // 内层直接叠加半透明色和柔光，避免重复叠加深色底或逐条请求窗口模糊。
+    component InsetGlass: Material.LiquidGlass {
+        outlined: false
+        glint: 0.48
+        Behavior on color {
+            enabled: Kirigami.Units.shortDuration > 0
+            ColorAnimation { duration: Kirigami.Units.shortDuration }
+        }
+    }
     // 每次打开由顶部轻微放大淡入
     property real reveal: 0
     signal dismiss()
     width: 432
     height: 68 + Math.min(470, Math.max(94, list.contentHeight))
-    radius: 20
-    color: frosted ? "#d9191b1e" : "#fa18191b"
-    Behavior on color { ColorAnimation { duration: 130 } }
+    radius: 24
+    Behavior on density { NumberAnimation { duration: 130 } }
     enabled: !exitAnimation.running
     opacity: reveal * (1 - collapse)
     transformOrigin: Item.Top
@@ -126,33 +139,33 @@ Rectangle {
         font.pixelSize: 19
         font.weight: Font.DemiBold
     }
-    Rectangle {
+    InsetGlass {
         anchors.left: heading.right
         anchors.leftMargin: 9
         anchors.verticalCenter: heading.verticalCenter
         height: 21
         width: Math.max(23, countLabel.implicitWidth + 13)
         radius: 11
-        color: "#237456"
+        color: "#5540ae8a"
         visible: center.unread > 0
         Text {
             id: countLabel
             anchors.centerIn: parent
             text: center.unread
-            color: "white"
+            color: "#c4ffe7"
             font.family: Kirigami.Theme.defaultFont.family
             font.pixelSize: 13
             font.weight: Font.DemiBold
         }
     }
-    Rectangle {
+    InsetGlass {
         anchors.right: parent.right
         anchors.rightMargin: 14
         anchors.verticalCenter: heading.verticalCenter
-        width: allLabel.implicitWidth + 20
+        width: allLabel.implicitWidth + 26
         height: 30
         radius: 15
-        color: allHit.containsMouse ? "#35423e" : "transparent"
+        color: allHit.pressed ? "#506ad6af" : allHit.containsMouse ? "#356ad6af" : "#186ad6af"
         visible: center.unread > 0
         Text {
             id: allLabel
@@ -161,7 +174,7 @@ Rectangle {
             font.family: Kirigami.Theme.defaultFont.family
             font.pixelSize: 14
             font.styleName: "Medium"
-            color: "#8ae2bc"
+            color: "#aff5da"
         }
         MouseArea {
             id: allHit
@@ -181,7 +194,7 @@ Rectangle {
         anchors.centerIn: list
         visible: list.count === 0
         text: qsTr("暂无未读消息")
-        color: "#aaaeb6"
+        color: "#e1ebf6"
         font.family: Kirigami.Theme.defaultFont.family
         font.pixelSize: 15
         font.styleName: "Regular"
@@ -195,13 +208,13 @@ Rectangle {
         height: parent.height - 68
         clip: true
         boundsBehavior: Flickable.StopAtBounds
-        spacing: 6
+        spacing: 8
         model: inbox
         Controls.ScrollBar.vertical: Controls.ScrollBar {
             width: 5
             policy: Controls.ScrollBar.AsNeeded
         }
-        delegate: Rectangle {
+        delegate: InsetGlass {
             id: card
             required property var model
             // 同时考虑单条已读状态和用户上一次点击全部已读的时间
@@ -216,11 +229,11 @@ Rectangle {
             opacity: 1 - slide * slide
             width: list.width
             height: copy.height + 24
-            radius: 13
-            color: hit.containsMouse ? "#f53a3c40" : "#dc292b2f"
+            radius: 16
+            // 展开阅读时保留本屏主色，指针从正文移到展开按钮时保持同一片高光。
+            color: expanded ? selectionColor(1, "#2179d8c4") : (hit.containsMouse || expandHit.containsMouse) ? "#19ffffff" : "#0effffff"
             scale: hit.pressed ? 0.982 : 1
-            Behavior on color { ColorAnimation { duration: 135 } }
-            Behavior on scale { NumberAnimation { duration: 100; easing.type: Easing.OutCubic } }
+            Behavior on scale { NumberAnimation { duration: Kirigami.Units.shortDuration; easing.type: Easing.OutCubic } }
             Kirigami.Icon {
                 id: appIcon
                 x: 14
@@ -247,7 +260,7 @@ Rectangle {
                         text: card.model.applicationName || qsTr("通知")
                         textFormat: Text.PlainText
                         elide: Text.ElideRight
-                        color: "#b7bbc2"
+                        color: "#e1ebf6"
                         font.family: Kirigami.Theme.defaultFont.family
                         font.pixelSize: 13
                         font.styleName: "Medium"
@@ -259,7 +272,7 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                         text: Qt.formatDateTime(card.timestamp,
                               Qt.formatDate(card.timestamp) === Qt.formatDate(new Date()) ? "HH:mm" : "M/d HH:mm")
-                        color: "#a9adb4"
+                        color: "#d8e1ed"
                         font.family: Kirigami.Theme.defaultFont.family
                         font.pixelSize: 12
                         font.styleName: "Regular"
@@ -271,7 +284,7 @@ Rectangle {
                         height: 7
                         width: 7
                         radius: 4
-                        color: "#67dba5"
+                        color: "#83f1c7"
                     }
                 }
                 Text {
@@ -295,7 +308,7 @@ Rectangle {
                     wrapMode: Text.Wrap
                     maximumLineCount: card.expanded ? 2147483647 : 2
                     elide: Text.ElideRight
-                    color: "#d1d3d8"
+                    color: "#e3eaf4"
                     font.family: Kirigami.Theme.defaultFont.family
                     font.pixelSize: 15
                     font.styleName: "Regular"
@@ -311,6 +324,7 @@ Rectangle {
             }
             // 单独保留在列表中阅读长消息的入口。
             MouseArea {
+                id: expandHit
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 width: 34
@@ -323,12 +337,17 @@ Rectangle {
                     // 2. 仅将当前阅读的消息标为已读。
                     if (card.unread) center.history.markRead(card.model.notificationId)
                 }
-                Text {
+                Kirigami.Icon {
                     anchors.centerIn: parent
-                    text: "⌄"
+                    width: 16
+                    height: 16
+                    source: "go-down-symbolic"
+                    isMask: true
                     rotation: card.expanded ? 180 : 0
-                    color: parent.containsMouse ? "#91ddbf" : "#a9adb4"
-                    font.pixelSize: 18
+                    color: expandHit.containsMouse ? "#aff5da" : "#d8e1ed"
+                    Behavior on rotation {
+                        NumberAnimation { duration: Kirigami.Units.shortDuration; easing.type: Easing.OutCubic }
+                    }
                 }
             }
         }

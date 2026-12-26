@@ -24,6 +24,14 @@ Item {
             model.trigger(Core.WindowTitle.Close)
             verify(bar.implicitWidth > 40)
         }
+        function test_emptyIcon() {
+            // 仅显示桌面活动名称时，图标和图文间隙一起收起。
+            const withIcon = bar.implicitWidth
+            bar.iconSource = ""
+            tryCompare(bar, "implicitWidth", withIcon - bar.height - 4)
+            bar.iconSource = "folder"
+            tryCompare(bar, "implicitWidth", withIcon)
+        }
         function test_gestures() {
             events.clear()
             mouseClick(bar, 30, 15, Qt.MiddleButton)

@@ -62,6 +62,9 @@ for interrupt in (False, True):
             try:
                 mod["install"](stage)
                 assert not interrupt and active == {mod["NAME"]}
+                for name in ("LiquidGlass.qml", "GlassLayer.qml", "liquid.frag.qsb", "blur/libislandglass.so",
+                             "state/qmldir", "state/Optics.qml", "palette/qmldir", "palette/Wallpaper.qml"):
+                    assert (local/mod["GLASS"]/name).read_bytes() == (stage/mod["GLASS"]/name).read_bytes()
                 mod["restore"](next(mod["STATE"].iterdir()))
             except RuntimeError as err:
                 if not interrupt or str(err)!="Test interruption":
@@ -70,6 +73,7 @@ for interrupt in (False, True):
         assert mod["read_flags"]()[mod["NAME"]]=="unset"
         assert original.read_text()=="original"
         assert not (local/"bin/desktop-enhancer").exists()
+        assert not (local/mod["GLASS"]).exists()
         assert not (cfg/"desktop-enhancer.json").exists()
         for name in ("windowtitle","messageisland"):
             assert (local/("share/plasma/plasmoids/com.zlx."+name)/"old").read_text()==name

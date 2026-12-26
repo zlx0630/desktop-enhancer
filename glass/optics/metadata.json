@@ -1,0 +1,12 @@
+{
+    "KPlugin": {
+        "Name": "Panel and popup refraction",
+        "Name[zh_CN]": "桌面玻璃与文字对比度",
+        "Category": "Appearance",
+        "Description[zh_CN]": "根据玻璃下方的实际画面调整边缘折射和文字明暗。",
+        "EnabledByDefault": false,
+        "License": "GPL-3.0-or-later",
+        "Version": "1.3",
+        "ServiceTypes": ["KWin/Effect"]
+    }
+}

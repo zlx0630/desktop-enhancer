@@ -23,10 +23,11 @@
 | 项目 | 当前状态 |
 | --- | --- |
 | 双屏顶栏、标题、灵动岛、四边留白、跨屏和平铺 | **已启用。** 双屏顶栏配置已切到本项目组件，`desktop-enhancer` 已加载，留白服务在运行。 |
-| `panellamp`、`appflow`、`draginset`、`screenpass`、`softfocusrise`、`wallfocus` | **已加载。** 微倾、跨屏、提亮和景深受现有节能策略控制。 |
-| `extras/ime` 和 `extras/menus` | **已配置。** Fcitx 在用竖排主题，状态提示模块已加载。Union 选用 `soft-popups` 及对应样式覆盖。 |
+| `panellamp`、`appflow`、`panelbloom`、`draginset`、`screenpass`、`softfocusrise`、`wallfocus` | **已加载。** 微倾、跨屏、提亮和景深受现有节能策略控制。 |
+| `tabbox/zlx_liquid_preview` | **已启用。** 主切换器 `Alt+Tab` 使用滑动高光和单窗口大图预览，`Meta+Tab` 使用缩略图网格。 |
+| `extras/ime` 和 `extras/menus` | **已配置。** Fcitx 在用「流光 · 竖排」玻璃主题，状态提示模块已加载。Union 选用 `soft-popups` 及对应样式覆盖。 |
 | `extras/pinshot` | **按需启动。** `Win+Shift+P` 已注册。 |
-| 同级 `lx-manjaro-lyrics` | **按需启动。** 两块顶栏都有歌词组件，LX Music 的用户启动项会启动歌词服务。 |
+| 同级 `lx-manjaro-lyrics` | **按需连接。** LX Music 的用户启动项负责启动歌词服务，两块顶栏随服务状态建立或关闭连接。 |
 
 ## 使用
 
@@ -48,6 +49,26 @@
 - 标题保留双击最大化、中键关闭和滚轮切换。跨屏后分别显示各屏最近使用的窗口。
 - 中键点击主屏时钟打开消息列表，有未读时左键也可打开。关闭时释放列表窗口及毛玻璃，保留系统通知模型。具体会话跳转取决于应用提供的默认动作。
 
+## 竖排窗口切换
+
+`tabbox/zlx_liquid_preview` 使用 KWin 的窗口排序、筛选和键盘操作。窗口标题仅显示在列表中，右侧预览保留窗口原貌。外框最大 1600 × 840 个逻辑像素，列表项至少 60 像素高。可用宽度不足 680 像素时上下排列，预览放不下时只显示列表。
+
+主切换器在 `kwinrc` 的 `[TabBox]` 中使用 `LayoutName=zlx_wallpaper_switcher`。外层和左侧选中行复用共享玻璃。选中行使用本屏共用的深色底和浅色字。右侧预览保留窗口原色，缩略图、选中行和图标列随入场缩放同步更新保护范围。
+
+默认速度下，内容用 150 毫秒轻微放大并淡入，背景模糊范围保持不变。相邻窗口间的选中高光用 100 毫秒滑动，前后缘采用不同的缓动曲线，最多拉长 14 个逻辑像素。跨多行跳转时直接到位。预览立即切换到当前窗口，快速连按时不重复启动尚未完成的缩放。松开 Alt 即释放预览和玻璃背景。关闭系统动画后，切换器直接显示最终状态。
+
+从项目根目录构建并安装切换器及共享材质。在「系统设置 → 窗口管理 → 任务切换器」为主切换器选择「液态玻璃 · 大图预览」。原有 `zlx_vertical` 保留时，选回「竖排窗口列表」即可恢复。替代切换器与窗口高亮开关互相独立。
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target liquid_glass --parallel 3
+cmake --install build --prefix "$HOME/.local" --component window-switcher
+```
+
+KWin 分别缓存布局和共享材质。CMake 从 `metadata.json` 读取布局 ID，生成安装目录和 `contents/material/qmldir`。材质地址带有布局 ID，仍指向同一份 `LiquidGlass.qml`。请安装完整的 `window-switcher` 组件。仅复制 `main.qml` 会缺少材质入口。
+
+同一会话内更新时，先用旧版打开一次 Alt+Tab，再用新的布局 ID 构建安装并切换样式。保持 KWin 进程不变，在白色与深灰色窗口上分别验证玻璃空白区保留背景原色，再连续切换检查选中行和预览。沿用原 ID 时，下次登录才会重新加载。重载 Plasma 只更新顶栏与消息中心。
+
 ## 拖动微倾、吸附和跨屏接力
 
 在「桌面增强设置 → 窗口动画」中可分别控制「拖动微倾」和「跨屏接力」。它们沿用 `draginset` 和 `screenpass` 开关。动画只改变合成画面，指针、实际窗口位置、缩放与平铺交给 KWin。
@@ -58,17 +79,58 @@
 
 ## 顶栏选中动画、毛玻璃和窗口描边
 
-分屏标题组件内的 `PanelMotion.qml` 只处理本屏顶栏的任务和背景。选中背景随活动任务滑动，跨屏失焦时淡出。鼠标悬停时，`TaskHover.qml` 在 100 毫秒内放大图标至 110%，并在底部显示主题色柔光。任务单元的大小、点击区域、徽标、进度条和缩略图仍由 Plasma 管理。
+分屏标题组件内的 `PanelMotion.qml` 只处理本屏顶栏的任务和背景。内置顶栏的选中底色和图标下方亮点随活动任务滑动，跨屏失焦时淡出。鼠标悬停时，`TaskHover.qml` 在 100 毫秒内放大图标至 110%，并在底部显示主题色柔光。任务单元的大小、点击区域、徽标、进度条和缩略图仍由 Plasma 管理。
+
+任务进入最小化状态后，图标在收起末段轻压再恢复。还原时，选中背景从该图标中心向两侧展开。反馈由本屏任务模型触发，快速反向、拖动和显示桌面会取消尚未完成的按压。
 
 `WindowTitle.cpp` 按屏幕维护窗口切换序号，`TitleBar.qml` 在换窗时用 150 毫秒交叉淡化新旧图标和文字，纵向移动 4 个逻辑像素。同一窗口的进度、文件名和网页标题更新会直接显示。标题组件与 `libdesktop_plasma_runtime.so` 需要一起更新。
 
 本机通过标题组件的 `[Configuration][Appearance]` 组启用内置玻璃。40 像素顶栏使用 `glassInset=2`，34 像素顶栏使用 `glassInset=1`。默认值为 −1，其他安装不会自动接管顶栏。若面板中仍有 Panel Colorizer，优先沿用原适配逻辑。回退时先按 [验证记录](docs/verification.md) 恢复面板，再回退更早的顶栏版本。
 
-`PanelGlass.qml` 只实现本机的深色圆角背景、时钟胶囊、文字与主题图标配色、组件间距及模糊区域。编辑面板时释放自定义绑定。窗口状态从已有的分屏任务模型获取，由 Rust 排除最小化、跳过任务栏和其他屏幕的窗口。使用自定义纯色背景时，桌面状态将背景不透明度降低 18 个百分点，普通窗口沿用原值，最大化或全屏时提高 9 个百分点。两个面板各自判断，进入编辑模式时恢复原背景绑定。更新组件后需要重载 Plasma。
+[LiquidGlass.qml](glass/LiquidGlass.qml) 统一控制顶栏、消息中心、窗口切换器、设置中心和歌词弹窗的底色与反光。安装后共用 `share/desktop-enhancer/glass` 下的材质。设置中心只为整个窗口申请一次模糊，关闭模糊后会加深底色。单独运行设置程序时可使用内嵌材质。歌词控件在独立的 `lx-manjaro-lyrics` 项目中维护，缺少共享组件时沿用主题色。
 
-`PanelLens.qml` 在每块顶栏的玻璃背景上绘制随指针移动的局部高光和暗边，模拟玻璃折射。光影按面板圆角裁切，不采集桌面内容。移出后原地淡出，编辑期间卸载。图标点击、滚轮和原生悬停提示仍由原组件处理。
+[PanelBackdrop.cpp](plasma/qt/PanelBackdrop.cpp) 在壁纸或屏幕变化时，从居中裁满的本地 JPEG、PNG 或轮播图片中异步提取主色。按文件头识别格式，缩小到最长边 72 像素后按色相统计。降低灰色权重，让成片的彩色点缀参与选色。纯灰背景和零星彩色噪点保持中性。发布前按输入法小字的对比度要求统一限制底色亮度。切换应用不触发取色。只读属性仅发布输出名和色值，缺少有效壁纸时各控件沿用原来的主题色。
 
-本机的焦点描边由 KWin 已安装的 Rounded Corners 绘制，使用主题高亮色和 165 毫秒过渡。最大化和全屏窗口不描边。这组参数保存在 `kwinrc` 的 `[Round-Corners]` 组，安装面板组件不会改写该组。
+[壁纸色表](glass/palette/Wallpaper.qml) 每个 QML 引擎只订阅一次。顶栏活动任务、弹窗指示线、日历选中日期、启动台高光、消息展开项、设置选中项、Alt+Tab 和流光输入法候选条使用同一屏的实色选中底。搜索提示、悬停和未选中的今天保留同色系的半透明提示。输入法选中项使用白字。未读提醒和错误提示保留语义色。
+
+```sh
+qdbus6 org.kde.plasmashell /DesktopEnhancer/Wallpaper org.freedesktop.DBus.Properties.Get com.zlx.Desktop.Wallpaper Colors
+qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.supportInformation zlx_optics | grep wallpaperAccents
+```
+
+[PopupGlass.qml](plasma/plasmoids/com.zlx.windowtitle/contents/ui/PopupGlass.qml) 在日历、系统托盘、歌词弹窗和任务缩略图打开时替换背景，沿用 Plasma 的遮罩、模糊和点击区域。本机在 Layan-Island 主题的默认、`solid` 和 `translucent` 资源中停用了 `dialogs/background` 和 `widgets/tooltip` 的外侧投影。顶栏弹窗贴边时只隐藏 Plasma 在面板接缝处绘制的分隔线，保留内容分栏和布局间距。消息列表直接绘制玻璃底色和内侧反光。日历高光跟随当前页的今天、选择和键盘焦点。[DashboardGlass.qml](plasma/plasmoids/com.zlx.windowtitle/contents/ui/DashboardGlass.qml) 让常用应用、应用列表和分类共用全屏模糊背景，仅为搜索框绘制独立玻璃底色。自适应玻璃启用时，本屏主色高光跟随原生选中项移动。关闭后释放玻璃，未识别到对应组件时保留原生背景。Union 的菜单、弹窗、对话框和提示框由单独的 CSS 关闭外侧投影，菜单使用无模糊的半透明底色。
+
+主屏时钟中键可打开消息列表，有未读时也可左键打开。`MessageCenter.qml` 只在弹窗外层申请背景模糊。消息卡片、计数和「全部已读」按钮复用无描边玻璃，在弹窗内部叠加柔光。点右下角箭头可展开正文并标记该条已读，点击「全部已读」后保留 KDE 的通知历史。
+
+`PanelGlass.qml` 为启动器、标题、时钟、任务组和歌词分别绘制玻璃背景。右侧系统托盘、折叠箭头和相邻的显示桌面按钮共用一段，宽度跟随原生组件变化。每屏共用一份圆角模糊遮罩。折射生效时，顶栏通过共享材质的 `curveOpacity` 调整中性渐变的强度，让深浅壁纸上都能看清各段轮廓。弹窗保留原有的透明度。插电时，`PanelBackdrop.cpp` 只在本屏顶栏窗口观察指针进出和移动，让柔光在图标之间连续移动。悬停、点击和滚轮事件仍交给原生组件处理。更新时将 `libwindowtitle.so` 和顶栏 QML 一起安装。
+
+标题切换时，玻璃边缘、文字可见区域与模糊遮罩一起伸缩，默认用时 150 毫秒。连续切换从当前帧继续。任务组和托盘的背景直接跟随原生位置变化。本屏没有任务或固定图标时，任务组的玻璃、模糊遮罩和两侧边距一起收起，首个图标出现时自动恢复。窄屏上通知和调节提示只借用标题与时钟之间的空隙，预览不足 212 像素时隐藏时间戳，为正文留出空间。
+
+窗口状态从已有的分屏任务模型获取，由 Rust 排除最小化、跳过任务栏和其他屏幕的窗口。实时折射生效时，各段透出系统模糊的背景，字色随所在位置的明暗切换。回退时，两个屏幕分别按桌面、普通窗口和最大化状态使用 48%、54% 和 59% 的中性遮光。旧版 Colorizer 的纯色底图仍按原值减 18 个百分点、保持原值或加 9 个百分点。编辑面板时恢复原背景绑定。
+
+将 `effects/panelbloom` 安装到 `~/.local/share/kwin/effects/panelbloom`，在 KWin 桌面特效中启用「顶栏弹窗展开」并重载新版顶栏。日历和系统托盘从本屏点击位置下方展开，默认用时 210 毫秒，关闭时用 150 毫秒缩回原处。指针不在对应顶栏时，取弹窗上沿中央。两个面板各自记录原点，系统动画倍率为零时直接显示。
+
+`PanelGlass.qml` 只对时钟和系统托盘的 `AppletPopup` 暂停原生滑动，避免两套动画同时裁切弹窗。若 Plasma 升级后无法定位该对象，保留原生滑动。单独停用 `panelbloom` 时，这两个弹窗使用系统可用的淡入淡出。编辑或移除玻璃组件时恢复原生动画绑定。通知、右键菜单和应用窗口保留各自的特效。
+
+`ClockMeter.qml` 在主屏时钟上临时显示系统音量、静音或屏幕亮度，最后一次调节后停留 1.3 秒。它通过同一进程内的 `PanelOsd` 接收 Plasma 提示，不注册快捷键，也不写入音量和亮度。消息展开、编辑面板、活动任务全屏及多屏亮度合并显示时保留原生提示。升级 Plasma 后若原生 `OsdWindow` 类型或属性变化，应复测原生提示和顶栏是否只出现一个。部署时一起更新 `libwindowtitle.so` 和标题组件的 QML。
+
+时钟、消息预览和调节提示共用中段的玻璃背景。消息按内容向左展开，正文保持单行静止，超出宽度时显示省略号。悬停可看全文并暂停计时，特别长的正文可手动滚动。新消息替换时只有正文淡入一次。展开时模糊区域跟随胶囊，原时钟淡出，右侧任务图标保持原位。歌词隐藏时托盘前的 23 像素边距随之收起。
+
+切换任务时，选中底色沿移动方向拉伸，最大宽度为目标宽度的 1.34 倍。快速折返时从当前轮廓继续，大跨度切换则在目标位置展开。按压反馈复用 Plasma 的点击处理器，系统关闭动画时直接就位。
+
+可选的 [KWin 折射特效](glass/optics/Optics.cpp) 在插电时采样玻璃下方经过系统模糊的实际画面，包含壁纸和被遮挡的窗口。[边缘着色器](glass/optics/lens.frag) 只在顶栏和弹窗边缘的 5 和 8 个逻辑像素内折射，向内位移最多为带宽的 40%。实时背景和顶栏的[壁纸回退](glass/liquid.frag)都使用取样原色，不向左边和上边叠加白光。热切换后可用下方的特效信息命令检查 `shaderRoot` 是否为 `:/zlx-optics/ime-reference-white/`。本机在 `kwinrc` 的 `[Effect-blur]` 中使用 `BlurStrength=6`、`NoiseStrength=0` 和 `Saturation=100`。最后一项让所有请求 KWin 模糊的窗口保留底图原有的饱和度。
+
+[前景着色器](glass/optics/ink.frag) 复用同一份底图，按局部明暗调整浅色文字和单色符号。浅底用深字，暗底保留浅字。顶栏标题和任务的应用图标、消息列表图标列、切换器图标和窗口画面通过布局区域排除。同步更新 `libwindowtitle.so` 与顶栏 QML，面板只在布局变化时传递图标列坐标。Fcitx 独立候选窗通过[流光主题](extras/ime/README.md)接入同一特效。
+
+取样留在 GPU，按已有重绘区域更新，空闲时不请求新帧。顶栏和弹窗在宽、高各减半的底图上采样，全屏启动器仅在宽、高各为八分之一的底图上判断明暗。跨屏、超出尺寸限制、非标准动态范围或复杂重绘区域跳过处理。`scratchBytes` 只统计两块 RGBA8 背景纹理的字节数，不含 KWin 的离屏前景和驱动缓存。
+
+首次成功绘制后，特效持有会话总线名称 `com.zlx.Desktop.Optics`。共享材质撤去固定底色。电池供电、供电未知、锁屏、全屏特效以及缺少原生模糊时跳过折射。切换到电池或卸载特效时释放该名称和采样纹理，回退到中性遮光与浅字。没有此特效时，插电的顶栏仍可用 [liquid.frag](glass/liquid.frag) 折射本地 JPEG 壁纸顶端的 48 个逻辑像素。消息和切换器沿用系统模糊。安装时同步更新共享材质目录及其 `state` 子目录、面板组件和 `libdesktop_plasma_runtime.so`。
+
+按本机 KWin 开发库版本用 `-DDESKTOP_BUILD_OPTICS=ON` 配置 CMake。单独构建 `zlx_optics` 和 `opticsloader` 两个目标，用 `--component optics` 安装到用户前缀。加载器位于 `share/kwin/scripts/zlx-optics`。启用时将 `kwinrc` 的 `[Plugins]` 下 `zlx-opticsEnabled` 和 `zlx_opticsEnabled` 设为 `true`。前者允许用户脚本注册插件目录，后者启用折射。KWin 升级后需核对 ABI 并重新构建。可通过 `qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.supportInformation zlx_optics` 核对供电状态、着色器及绘制计数。
+
+本机使用 [Rounded Corners 的本地分屏版本](tilecorners/README.md)，与系统版互斥加载。相邻的原生平铺窗口在分隔缝内侧使用最大 4 像素圆角，外侧和普通窗口沿用设置中心的半径，当前为 12 像素。焦点描边使用主题高亮色和 165 毫秒过渡，最大化和全屏窗口不描边。本机在 `kwinrc` 的 `[Round-Corners]` 组设定 `UseNativeDecorationShadows=false`、`ActiveShadowAlpha=0` 和 `InactiveShadowAlpha=0`，关闭普通窗口在前台和后台的外侧投影。应用在内容区自行绘制的阴影不受这三个设置控制。插件与 KWin 版本配套，单独构建和安装。
+
+相邻内角默认在 136 毫秒内收小或复原。普通窗口获得焦点时，系统强调色的微光沿两个上角和顶边掠过，420 毫秒后消失。最大化、全屏和临时子窗跳过微光。指针进入分隔线时，`Tiles.qml` 将中间的圆点沿接缝展开为 42 像素的提示条，拖动区域保持不变。
 
 ## 从任务图标展开
 
@@ -82,7 +144,7 @@ KWin 的 `appflow` 和原生 `scale` 属于同一组窗口开关动画。本机�
 
 在「桌面增强设置 → 窗口动画 → 顶栏神灯」管理这一项。顶栏任务图标和标题栏最小化按钮使用同一条曲线。最小化向本屏任务图标收起，还原时反向展开。点击顶栏中被遮挡的普通窗口时也会展开。缺少图标位置时，最小化和还原使用本屏顶栏中央。首次打开与关闭由单独的窗口开关动画处理，普通聚焦和 Alt+Tab 不额外触发置前动画。
 
-收起时，标题栏先进入图标，中段和底部从上到下依次收窄。还原和置前沿相同路径展开。完整动画按距离用时 200 至 250 毫秒，两次触发间隔小于 400 毫秒时用时 200 至 210 毫秒。实际速度跟随系统动画设置。中途反向时，按已用时间估算当前进度，只播放剩余行程。
+收起时，标题栏先进入图标，中段和底部从上到下依次收窄。还原和置前沿相同路径展开。完整动画按距离用时 200 至 250 毫秒，两次触发间隔小于 400 毫秒时，后续完整行程缩短至 140 至 160 毫秒。实际速度跟随系统动画设置。中途反向时，按已用时间估算当前进度，只播放剩余行程。
 
 设置接口保留 `magiclamp` 字段，对应 `kwinrc` 中的 `panellampEnabled`。切换时直接加载或卸载特效并核对状态。保持 KDE 原生神灯、收缩和窗口后滑关闭，避免叠加。该特效独立于四项节能动画。
 
@@ -136,12 +198,12 @@ qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.isScriptLoaded desktop-enh
 | 功能 | 源码及使用说明 |
 | --- | --- |
 | 截图贴图 | [pinshot](extras/pinshot/README.md)，使用 Win + Shift + P 选区并置顶。 |
-| 竖排候选框和输入状态提示 | [Fcitx 5 主题与模块](extras/ime/README.md)，包含「青润 · 竖排」主题及 Rime 的中英文和大写提示。 |
+| 竖排候选框和输入状态提示 | [Fcitx 5 主题与模块](extras/ime/README.md)，包含「流光 · 竖排」和原「青润 · 竖排」主题及 Rime 的中英文和大写提示。 |
 | KDE 右键菜单 | [Union 样式](extras/menus/overrides.css)，安装到 `~/.local/share/union/styles/soft-popups/contents/css/overrides.css`，重新打开相关应用后生效。 |
 
 ## 构建和验证
 
-使用 Rust 2024、Cargo、CMake 3.22 及以上、Ninja、C++20、Qt 6.9 及以上的 QML / Quick / DBus、LibTaskManager、KF6 WindowSystem、GTK 3、gtk-layer-shell 和 pkg-config。集成测试另需 Python 3、dbus-python、PyGObject、dbus-run-session、qml6、qdbus6 和可运行的 KWin Wayland。使用与本机 KDE 匹配的库，升级 KDE 后如原生插件 ABI 改变需重新编译。
+使用 Rust 2024、Cargo、CMake 3.22 及以上、Ninja、C++20、Qt 6.9 及以上的 QML / Quick / DBus / ShaderTools、LibTaskManager、KF6 WindowSystem、GTK 3、gtk-layer-shell 和 pkg-config。集成测试另需 Python 3、dbus-python、PyGObject、dbus-run-session、qml6、qdbus6 和可运行的 KWin Wayland。使用与本机 KDE 匹配的库，升级 KDE 后如原生插件 ABI 改变需重新编译。
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -154,7 +216,7 @@ python3 tests/wayland.py build/stage
 python3 tests/switch_test.py build/stage
 ```
 
-使用 Node.js 22 运行 `node --test tests/appflow.mjs tests/panellamp.mjs tests/draginset.mjs tests/screenpass.mjs`，可独立检查开关动画、顶栏神灯、拖动微倾和跨屏接力的触发条件、连续改向和中断处理。
+使用 Node.js 22 运行 `node --test tests/*.mjs`，可独立检查开关动画、顶栏弹窗、顶栏神灯、拖动微倾和跨屏接力的触发条件、连续改向和中断处理。
 
 Wayland 测试在独立双屏会话验证模拟电源变化、前台全屏、设置保存和脚本切换。安装测试使用临时用户目录和总线替身，覆盖正常回退及中途失败。离屏测试不验证真实应用的通知动作。
 

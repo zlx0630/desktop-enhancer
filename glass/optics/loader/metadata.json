@@ -1,0 +1,13 @@
+{
+    "KPackageStructure": "KWin/Script",
+    "KPlugin": {
+        "Id": "zlx-optics",
+        "Name": "Panel refraction loader",
+        "Name[zh_CN]": "顶栏与弹窗折射加载器",
+        "Description[zh_CN]": "为当前 KWin 会话注册本地玻璃特效目录。",
+        "Version": "1.0",
+        "License": "GPL-3.0-or-later",
+        "EnabledByDefault": false
+    },
+    "X-Plasma-API": "declarativescript"
+}

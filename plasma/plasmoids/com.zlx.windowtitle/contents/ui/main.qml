@@ -41,9 +41,23 @@ PlasmoidItem {
             grid: root.grid
             panel: root.panelRoot
             title: titleModel
+            titleIconWidth: bar.iconSize > 0 && bar.iconSource ? bar.height : 0
             inset: root.cfg.glassInset
             enabled: motion.enabled
             alpha: motion.panelAlpha
+            backdrop: Core.PanelBackdrop {
+                panel: root.Window.window
+                enabled: motion.enabled && root.GraphicsInfo.api !== GraphicsInfo.Software
+            }
+        }
+    }
+    // 只有主屏顶栏负责调节提示。编辑面板、全屏应用遮住时钟时交回系统。
+    Loader {
+        active: Plasmoid.containment.screen === 0 && !!glass.item?.ready
+            && !!glass.item?.clockItem && !motion.activeTask?.model?.IsFullScreen
+        sourceComponent: ClockMeter {
+            anchorItem: glass.item?.clockItem ?? null
+            margin: root.cfg.glassInset === 2 ? 14 : 12
         }
     }
 
@@ -95,6 +109,15 @@ PlasmoidItem {
         enabled: titleModel.enabled
         anchors.fill: parent
         caption: titleModel.available ? titleModel.caption : activity.name
+        exposedWidth: {
+            // 只裁剪左段尚未铺到底色的文字，不改变面板布局、手势区域或图标发布坐标。
+            const surface = motion.localSurface
+            if (!surface?.titleMoving) return width
+            const left = mapToItem(surface, 0, 0).x
+            const edge = surface.titleRight
+            if (left >= edge) return width
+            return Math.min(width, Math.max(0, edge - left - 8))
+        }
         windowRevision: titleModel.windowRevision
         iconSource: titleModel.available ? titleModel.icon : activity.icon
         iconSize: root.cfg.customSize

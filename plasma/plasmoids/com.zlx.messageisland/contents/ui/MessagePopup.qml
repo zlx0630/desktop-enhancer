@@ -1,6 +1,5 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Effects
 import org.kde.plasma.core as PlasmaCore
 import org.kde.notificationmanager as NM
 
@@ -95,34 +94,16 @@ Loader {
             if (!visible) Qt.callLater(popup.releaseClosed)
         }
         mainItem: Item {
-            width: messages.width + 36
-            height: messages.height + 30
+            // 保留消息列表与顶栏的间距，左右和底部不再为外侧投影留出透明区域。
+            width: messages.width
+            height: messages.y + messages.height
             MessageCenter {
                 id: messages
-                x: 18
                 y: 7
-                frosted: glassLoader.activeBlur
                 adapter: popup.adapter
                 history: historyModel
                 opened: popupWindow.visible
                 onDismiss: popupWindow.visible = false
-            }
-            RectangularShadow {
-                anchors.fill: messages
-                z: -1
-                radius: messages.radius
-                blur: 18
-                offset: Qt.vector2d(0, 6)
-                color: "#52000000"
-                opacity: messages.opacity
-                scale: messages.scale
-                transformOrigin: Item.Top
-            }
-            Loader {
-                id: glassLoader
-                readonly property var effect: item
-                readonly property bool activeBlur: effect?.applied ?? false
-                Component.onCompleted: setSource("GlassLayer.qml", {surface: messages})
             }
         }
     }

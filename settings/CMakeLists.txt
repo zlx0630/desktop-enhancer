@@ -1,6 +1,10 @@
 add_executable(desktop-enhancer-settings qt/main.cpp)
-target_link_libraries(desktop-enhancer-settings PRIVATE Qt6::Gui Qt6::Qml Qt6::Quick)
-qt_add_resources(desktop-enhancer-settings ui PREFIX "/" BASE qt FILES qt/Main.qml)
+target_link_libraries(desktop-enhancer-settings PRIVATE Qt6::Gui Qt6::Qml Qt6::Quick KF6::WindowSystem)
+# 独立构建也能预览同一材质，正常安装优先读取和顶栏共用的玻璃目录。
+qt_add_resources(desktop-enhancer-settings ui PREFIX "/" BASE "${CMAKE_SOURCE_DIR}"
+    FILES qt/Main.qml "${CMAKE_SOURCE_DIR}/glass/LiquidGlass.qml"
+          "${CMAKE_SOURCE_DIR}/glass/palette/qmldir" "${CMAKE_SOURCE_DIR}/glass/palette/Wallpaper.qml"
+          "${CMAKE_SOURCE_DIR}/glass/state/qmldir" "${CMAKE_SOURCE_DIR}/glass/state/Optics.qml")
 install(TARGETS desktop-enhancer-settings RUNTIME DESTINATION bin)
 install(FILES desktop-enhancer.desktop DESTINATION share/applications)
 find_program(SETTINGS_QMLTEST qmltestrunner HINTS /usr/lib/qt6/bin REQUIRED)

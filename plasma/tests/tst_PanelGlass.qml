@@ -12,13 +12,32 @@ Item {
     property point floatingTranslucentItemOffset: Qt.point(8, 8)
     property real topShadowMargin: 5
     property real bottomShadowMargin: 6
+    Rectangle {
+        id: wallpaper
+        anchors.fill: parent
+        z: -2
+        color: "#ffca6e"
+    }
     Item {
         id: frame
         property string imagePath: "widgets/panel-background"
         opacity: 0.7
     }
+    // 用可压缩的原生间隔模拟长标题和任务数变化。
+    component Gap: Item {
+        property var applet: ({plasmoid: {pluginName: "org.kde.plasma.panelspacer"}})
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        implicitHeight: 24
+    }
+    Item {
+        id: content
+        anchors.fill: parent
+        anchors.margins: 8
+    }
     Item {
         id: host
+        parent: content
         anchors.fill: parent
         Item {
             anchors.fill: parent
@@ -27,26 +46,321 @@ Item {
                 anchors.fill: parent
                 columnSpacing: 7
                 Item {
+                    id: titleCell
+                    property var applet: ({plasmoid: {pluginName: "com.zlx.windowtitle"}})
+                    implicitWidth: 140
+                    implicitHeight: 28
+                }
+                Gap { id: leftGap }
+                Item {
                     id: clock
                     property var applet: ({plasmoid: {pluginName: "org.kde.plasma.digitalclock"}})
                     Layout.topMargin: 9
+                    implicitWidth: 112
+                    implicitHeight: 24
                     Text { id: timeText; text: "15:15"; color: "red" }
+                    MouseArea { id: calendar; anchors.fill: parent; hoverEnabled: true }
                 }
+                Item {
+                    id: dock
+                    property QtObject applet: QtObject {
+                        property var plasmoid: ({pluginName: "org.kde.plasma.icontasks"})
+                        // 本屏可见的任务数量，包含固定的启动图标
+                        property QtObject tasksModel: QtObject { property int count: 1 }
+                    }
+                    implicitWidth: 116
+                    implicitHeight: 28
+                }
+                Gap { id: rightGap }
+                Item {
+                    id: lyrics
+                    property QtObject applet: QtObject {
+                        property var plasmoid: ({pluginName: "com.zlx.lxpanellyrics"})
+                        property bool contentVisible: false
+                    }
+                    implicitWidth: applet.contentVisible ? 74 : 0
+                    implicitHeight: 24
+                }
+                Item {
+                    id: tray
+                    property var applet: ({plasmoid: {pluginName: "org.kde.plasma.systemtray"}})
+                    implicitWidth: trayIcons.width + 26
+                    implicitHeight: 28
+                    GridView {
+                        id: trayIcons
+                        x: 2
+                        width: count * cellWidth
+                        height: 28
+                        cellWidth: 34
+                        cellHeight: 28
+                        model: 2
+                        delegate: Item { width: 34; height: 28 }
+                    }
+                    Item { x: trayIcons.width + 4; width: 22; height: 28 }
+                }
+                Item {
+                    id: desktopButton
+                    property var applet: ({plasmoid: {pluginName: "org.kde.plasma.showdesktop"}})
+                    implicitWidth: 32
+                    implicitHeight: 28
+                }
+            }
+            Item {
+                objectName: "messageIslandClock"
+                property Item preview: message
+            }
+            Item {
+                id: message
+                property real progress: 0
+                visible: progress > 0
+                width: clock.width + 28 + 85 * progress
+                height: 34
+                x: clock.x + clock.width + 14 - width
+                y: 3
             }
         }
     }
     Core.WindowTitle { id: model; glassEnabled: true }
+    SignalSpy { id: calendarClicks; target: calendar; signalName: "clicked" }
     Panel.PanelGlass {
         id: glass
         grid: row
         panel: screen
         title: model
         inset: 2
-        alpha: 0.86
+        alpha: 0.54
     }
     TestCase {
         name: "PanelGlass"
         when: windowShown
+
+        Component {
+            id: compactApplet
+            Item {
+                property var plasmoid: ({pluginName: "org.kde.plasma.digitalclock"})
+                Item {}
+            }
+        }
+        Component {
+            id: nativeMark
+            Item { property string imagePath: "widgets/tabbar"; width: 80; height: 34 }
+        }
+
+        function test_lateIndicator() {
+            // 1. 还原轮播桌面启动时先创建容器、再创建原生页签的顺序。
+            failOnWarning(/Binding loop detected for property "indicator"/)
+            const original = clock.applet
+            const applet = createTemporaryObject(compactApplet, screen)
+            const box = applet.children[0]
+            try {
+                clock.applet = applet
+                const mark = createTemporaryObject(nativeMark, box)
+                tryVerify(() => box.children.some(item => item.indicator === mark))
+                // 2. 标记重建时移除旧底线，面板退出时交还原生显示。
+                mark.destroy()
+                tryVerify(() => box.children.length === 0)
+                const next = createTemporaryObject(nativeMark, box)
+                tryVerify(() => box.children.some(item => item.indicator === next))
+                clock.applet = original
+                tryVerify(() => box.children.length === 1)
+                verify(next.visible)
+            } finally {
+                clock.applet = original
+            }
+        }
+
+        function test_independentSections() {
+            // 1. 标题、时钟和任务保持分段，系统托盘、折叠箭头与显示桌面共用最后一段。
+            const plate = glass.surface
+            tryVerify(() => plate.sections.length === 4 && !plate.titleMoving)
+            const px = v => Math.floor((v + 0.5) * screen.Window.window.devicePixelRatio)
+            const shot = grabImage(screen)
+            const sections = plate.sections
+            for (let i = 0; i < sections.length; ++i) {
+                const box = sections[i]
+                const center = px(box.x + box.width / 2)
+                verify(shot.red(center, px(28)) < 185)
+                // 在纯色壁纸上，柔光应连续过渡，外沿与内侧不能再出现一亮一暗的线。
+                for (const edge of [box.y, box.bottom - 1]) {
+                    const inside = edge === box.y ? edge + 1 : edge - 1
+                    verify(Math.abs(shot.blue(center, px(edge)) - shot.blue(center, px(inside))) < 20)
+                }
+                if (i === 0) continue
+                const left = sections[i - 1].right
+                verify(box.x - left >= 3)
+                verify(shot.red(px((left + box.x) / 2), px(28)) > 245)
+            }
+            compare(sections[1], plate.clock)
+            compare(sections[2], plate.tasks)
+            verify(sections[3].x <= tray.mapToItem(plate, 0, 0).x)
+            verify(sections[3].right >= desktopButton.mapToItem(plate, desktopButton.width, 0).x)
+
+            // 2. 托盘收缩只改变系统区宽度，移除独立组件不会留下空背景。
+            trayIcons.model = 1
+            tryVerify(() => plate.sections.length === 4 && plate.sections[3].width === sections[3].width - trayIcons.cellWidth)
+            trayIcons.model = 2
+            tryVerify(() => plate.sections[3].width === sections[3].width)
+            desktopButton.visible = false
+            tryVerify(() => plate.sections.length === 4 && plate.sections[3].width < sections[3].width)
+            tray.visible = false
+            tryVerify(() => plate.sections.length === 3)
+            desktopButton.visible = true
+            tray.visible = true
+            tryVerify(() => plate.sections.length === 4 && plate.sections[3].width === sections[3].width)
+
+            // 3. 空隙很小时标题只露出可用部分，消息和时钟始终与任务组分开。
+            leftGap.Layout.maximumWidth = 1
+            message.progress = 1
+            tryVerify(() => plate.sections[1].x >= plate.sections[0].right + 4)
+            verify(plate.sections[2].x > plate.sections[1].right)
+            message.progress = 0
+            leftGap.Layout.maximumWidth = Infinity
+        }
+
+        function test_wallpaperThroughGlass() {
+            // 1. 最大化后仍然能分辨两张壁纸的颜色，避免回到接近不透明的黑底。
+            tryVerify(() => !glass.surface.titleMoving)
+            const px = Math.floor(28.5 * screen.Window.window.devicePixelRatio)
+            glass.alpha = 0.59
+            tryVerify(() => grabImage(screen).red(px, px) < 123)
+            const warm = grabImage(screen).red(px, px)
+            wallpaper.color = "#3b386a"
+            tryVerify(() => warm - grabImage(screen).red(px, px) > 70)
+
+            // 2. 纯灰壁纸经过共享玻璃后仍保持中性，允许各通道有一级取整误差。
+            wallpaper.color = "#808080"
+            tryVerify(() => {
+                const shot = grabImage(screen)
+                const channels = [shot.red(px, px), shot.green(px, px), shot.blue(px, px)]
+                return Math.min(...channels) > 30 && Math.max(...channels) - Math.min(...channels) <= 1
+            })
+            wallpaper.color = "#ffca6e"
+            glass.alpha = 0.54
+        }
+
+        function test_continuousMotion() {
+            // 1. 切换标题时布局先到位，背景中途反向从当前帧开始。
+            const plate = glass.surface
+            tryCompare(titleCell, "x", 8)
+            tryVerify(() => plate.sections.length === 4 && !plate.titleMoving && plate.titleRight === plate.titleBox.right)
+            const origin = plate.titleRight
+            glass.transitionDuration = 360
+            titleCell.implicitWidth += 100
+            tryVerify(() => plate.titleRight > origin && plate.titleRight < origin + 100)
+            compare(titleCell.width, 240)
+            const midway = plate.titleRight
+            titleCell.implicitWidth = 140
+            tryCompare(titleCell, "width", 140)
+            verify(plate.titleRight <= midway + 30)
+            tryCompare(plate, "titleRight", origin)
+
+            // 2. 禁用动画后立即使用新尺寸，不产生拖尾。
+            glass.transitionDuration = 0
+            titleCell.implicitWidth += 100
+            tryVerify(() => plate.titleRight === origin + 100)
+            compare(plate.titleMoving, false)
+            titleCell.implicitWidth = 140
+            tryCompare(plate, "titleRight", origin)
+            glass.transitionDuration = 150
+        }
+
+        function test_overlay() {
+            // 1. 消息向左展开时玻璃跟随，原时钟淡出，任务侧的端点保持不变。
+            const plate = glass.surface
+            tryVerify(() => plate.sections.length === 4 && !plate.titleMoving)
+            const origin = plate.sections[1]
+            const right = origin.x + origin.width
+            message.progress = 1
+            tryCompare(clock, "opacity", 0)
+            verify(plate.sections[1].x < origin.x)
+            compare(plate.sections[1].x, plate.capsule.x)
+            compare(plate.sections[1].x + plate.sections[1].width, right)
+
+            // 2. 消息收起时恢复原时钟和弧面。
+            message.progress = 0
+            tryCompare(clock, "opacity", 1)
+            compare(plate.sections[1], origin)
+        }
+
+        function test_sharedHover() {
+            // 1. 时钟收到鼠标事件时，背景仍可显示高光。
+            const plate = glass.surface
+            const lens = findChild(plate, "panelGlassLens")
+            calendarClicks.clear()
+            mouseMove(calendar, 40, 10)
+            tryCompare(lens, "opacity", 1)
+            verify(calendar.containsMouse)
+            mouseClick(calendar, 40, 10)
+            compare(calendarClicks.count, 1)
+            compare(lens.parent.x, plate.clock.x)
+
+            // 2. 系统区内图标之间高光不断，离开整段后才淡出。
+            mouseMove(trayIcons, 51, 14)
+            tryVerify(() => lens.parent.x === plate.sections[3].x)
+            const systemGlass = lens.parent
+            mouseMove(trayIcons, 34, 14)
+            compare(lens.parent, systemGlass)
+            verify(lens.hoverPoint !== null)
+            mouseMove(desktopButton, 16, 14)
+            compare(lens.parent, systemGlass)
+            verify(lens.hoverPoint !== null)
+            mouseMove(plate, plate.sections[3].x - 3, 28)
+            tryCompare(lens, "visible", false)
+            trayIcons.model = 1
+            tryVerify(() => plate.sections.length === 4 && trayIcons.count === 1)
+            mouseMove(calendar, 20, 12)
+            tryCompare(lens, "opacity", 1)
+            compare(lens.parent.x, plate.clock.x)
+            trayIcons.model = 2
+            mouseMove(screen, 0, 0)
+            tryCompare(lens, "visible", false)
+        }
+
+        function test_emptyTasks() {
+            // 1. 空任务栏仍可能保留非零宽度，玻璃、模糊和图标保护区都应随最后一个图标消失。
+            const plate = glass.surface
+            const tasks = dock.applet.tasksModel
+            tryVerify(() => plate.sections.length === 4 && !plate.titleMoving)
+            const original = dock.implicitWidth
+            try {
+                for (const inset of [2, 1]) {
+                    glass.inset = inset
+                    tasks.count = 0
+                    dock.implicitWidth = 1
+                    tryCompare(dock, "width", 1)
+                    compare(plate.tasks.width, 0)
+                    compare(plate.sections.length, 3)
+                    compare(plate.sections[1], plate.clock)
+                    compare(glass.iconAreas.z, glass.iconAreas.w)
+                    compare(dock.Layout.leftMargin, 0)
+                    compare(dock.Layout.rightMargin, 0)
+
+                    // 2. 第一枚任务图标出现后恢复对应面板的间距和完整背景。
+                    tasks.count = 1
+                    dock.implicitWidth = original
+                    tryCompare(dock, "width", original)
+                    compare(plate.sections.length, 4)
+                    compare(plate.sections[2], plate.tasks)
+                    compare(plate.tasks.width, original + 10)
+                    compare(dock.Layout.leftMargin, inset === 2 ? 12 : 9)
+                    compare(dock.Layout.rightMargin, 8)
+                }
+            } finally {
+                tasks.count = 1
+                dock.implicitWidth = original
+                glass.inset = 2
+            }
+        }
+
+        function test_lyricsSpace() {
+            // 歌词没有内容时宽度和两侧留白都应归零，恢复播放后只加一次边距。
+            for (const shown of [false, true, false]) {
+                lyrics.applet.contentVisible = shown
+                tryCompare(lyrics, "width", shown ? 74 : 0)
+                compare(lyrics.Layout.leftMargin, shown ? 13 : 0)
+                compare(lyrics.Layout.rightMargin, shown ? 10 : 0)
+            }
+        }
 
         function test_geometryAndRestore() {
             tryCompare(glass, "ready", true)
@@ -57,6 +371,8 @@ Item {
             compare(clock.Layout.topMargin, 4)
             compare(clock.Layout.leftMargin, 14)
             compare(timeText.color, "#ffffff")
+            compare(timeText.style, Text.Raised)
+            compare(timeText.styleColor, "#90091626")
             verify(screen.panelMask !== "stock")
             glass.inset = 1
             compare(clock.Layout.topMargin, 3)
@@ -64,6 +380,7 @@ Item {
             glass.enabled = false
             tryCompare(frame, "opacity", 0.7)
             compare(timeText.color, "#ff0000")
+            compare(timeText.style, Text.Normal)
             compare(row.columnSpacing, 7)
             compare(host.anchors.leftMargin, 0)
             compare(clock.Layout.topMargin, 9)

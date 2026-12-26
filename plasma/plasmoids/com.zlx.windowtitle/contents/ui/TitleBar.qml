@@ -17,10 +17,6 @@ Item {
     signal gesture(int action)
 
     /**
-     * 显示图标时，在图标槽与标题间额外留出 4 个逻辑像素。
-     */
-    readonly property int iconGap: iconSize > 0 ? 4 : 0
-    /**
      * 窗口模型只在本屏目标更换时递增序号，同一窗口改标题或图标不会触发切换。
      */
     property int windowRevision: 0
@@ -36,6 +32,10 @@ Item {
      * 过渡时长跟随 Plasma 动画速度，单位为毫秒，系统关闭动画时为零。
      */
     property int transitionDuration: Math.round(Kirigami.Units.shortDuration * 1.5)
+    /**
+     * 分段玻璃已展开的文字区宽度，单位为逻辑像素。独立安装时始终显示完整标题
+     */
+    property real exposedWidth: width
     /**
      * 组件隐藏、关闭或尚未取得面板高度时直接显示最新状态。
      */
@@ -85,18 +85,23 @@ Item {
     }
 
     // 两层只在组件内部纵向滑动 4 个逻辑像素，手势区域保持不动。
-    TitleLine {
-        id: outgoing
-        objectName: "outgoingTitle"
-        y: -4 * bar.progress
-        opacity: 1 - bar.progress
-        visible: opacity > 0
-    }
-    TitleLine {
-        id: incoming
-        objectName: "incomingTitle"
-        y: 4 * (1 - bar.progress)
-        opacity: bar.progress
+    Item {
+        width: bar.exposedWidth
+        height: bar.height
+        clip: width < bar.width
+        TitleLine {
+            id: outgoing
+            objectName: "outgoingTitle"
+            y: -4 * bar.progress
+            opacity: 1 - bar.progress
+            visible: opacity > 0
+        }
+        TitleLine {
+            id: incoming
+            objectName: "incomingTitle"
+            y: 4 * (1 - bar.progress)
+            opacity: bar.progress
+        }
     }
 
     component TitleLine: Item {
@@ -108,11 +113,11 @@ Item {
         property var iconSource: ""
         width: bar.width
         height: bar.height
-        implicitWidth: Math.ceil(iconSlot.width + bar.iconGap + label.implicitWidth)
+        implicitWidth: Math.ceil(iconSlot.width + label.anchors.leftMargin + label.implicitWidth)
         Item {
             id: iconSlot
             height: parent.height
-            width: bar.iconSize > 0 ? height : 0
+            width: bar.iconSize > 0 && row.iconSource ? height : 0
             Kirigami.Icon {
                 anchors.centerIn: parent
                 width: Math.min(bar.iconSize, parent.width)
@@ -123,7 +128,7 @@ Item {
         Controls.Label {
             id: label
             anchors.left: iconSlot.right
-            anchors.leftMargin: bar.iconGap
+            anchors.leftMargin: iconSlot.width > 0 ? 4 : 0
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             textFormat: Text.PlainText

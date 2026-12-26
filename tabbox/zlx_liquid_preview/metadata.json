@@ -1,0 +1,11 @@
+{
+    "KPackageStructure": "KWin/WindowSwitcher",
+    "KPlugin": {
+        "Id": "zlx_wallpaper_switcher",
+        "Name": "Liquid Glass Wide Preview",
+        "Name[zh_CN]": "液态玻璃 · 大图预览",
+        "Description": "A fluid selection and a live preview of the selected window",
+        "Description[zh_CN]": "玻璃选中条随切换方向伸缩，右侧实时预览当前窗口",
+        "Version": "1.5.0"
+    }
+}

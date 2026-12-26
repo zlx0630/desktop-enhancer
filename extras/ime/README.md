@@ -1,4 +1,20 @@
-# 青润 · 竖排
+# Fcitx 5 竖排主题
+
+## 流光 · 竖排
+
+将 [zlx-glass](zlx-glass) 复制到 `~/.local/share/fcitx5/themes/`，将 `~/.config/fcitx5/conf/classicui.conf` 的 `Theme` 和 `DarkTheme` 都设为 `zlx-glass`。安装 Resource Han Rounded CN 的 Medium 字重后，设置 `Font="Resource Han Rounded CN Medium 12"`。保留原有的竖排、菜单字体、托盘字体和快捷键配置。修改后只需重载 ClassicUI。
+
+```sh
+qdbus6 org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1.ReloadAddonConfig classicui
+```
+
+主题为独立候选窗申请圆角模糊，四边各留 16 像素阴影。插电时，[KWin 特效](../../glass/optics/Optics.cpp) 识别 Wayland 输入面板和 Fcitx 的 XWayland 候选窗。候选条直接使用与 Alt+Tab 相同的本屏选中底色。取色器在发布前统一限制亮度，候选条使用白字，并在抗锯齿边缘略微加实笔画。其余候选字仍按局部背景调整。电池供电、特效停用以及 Qt、GTK 由应用自行绘制候选框时，保留原主题。此主题不修改输入法协议、Rime 词库或按键。
+
+[前景着色器](../../glass/optics/ink.frag) 根据 `highlight.png` 的预乘颜色识别选中条。不透明笔画盖住底色时，着色器在同一行距玻璃左边缘 16 个逻辑像素处检查选中条。普通候选字即使是纯白，也会在浅色页面上转为深色，并保留抗锯齿边缘。这个取样位置依赖竖排、整行高亮和左侧留白。调整主题边距时，需确认取样处仍在标记与序号之间。右下角的两个翻页按钮仍按图标处理。
+
+候选窗根据 KWin 当前绘制目标的 SDR 参考白调整明暗阈值。HDR 内屏与截图的白色编码可能不同，验收时应先直接观察 Chrome 浅色和深色页面上的候选字，再切换选中行。截图只能辅助检查。
+
+## 青润 · 竖排
 
 Fcitx 5 ClassicUI 的独立主题，保留滚轮翻页和雾凇原有键位。候选字体使用 Resource Han Rounded CN 12。安装时将 `zlx-vertical` 目录复制到 `~/.local/share/fcitx5/themes/`，在 `classicui.conf` 中把 `Theme` 和 `DarkTheme` 设为 `zlx-vertical`，`Vertical Candidate List` 设为 `True`，`UseAccentColor` 设为 `False`。安装 Python Pillow 后可用 `python3 artwork.py` 重建底图和图标。
 

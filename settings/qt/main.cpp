@@ -1,3 +1,6 @@
+#include <KWindowEffects>
+#include <QDir>
+#include <QFile>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QJsonDocument>
@@ -48,7 +51,18 @@ int main(int argc, char **argv) {
     Backend backend;
     QQmlApplicationEngine engine;
     engine.setInitialProperties({{"backend", QVariant::fromValue(&backend)}});
-    engine.load(QUrl("qrc:/Main.qml"));
+    // 1. 提前订阅 Wayland 异步公布的模糊能力，等配置读回再由共享组件提交遮罩。
+    if (app.platformName() == "wayland") KWindowEffects::isEffectAvailable(KWindowEffects::BlurBehind);
+
+    // 2. 保留内嵌界面，按安装前缀解析相对导入，使材质更新后下次打开即可生效。
+    const auto shared = QDir::cleanPath(app.applicationDirPath() + "/../share/desktop-enhancer/");
+    QFile view(":/settings/qt/Main.qml");
+    if (QFile::exists(shared + "/glass/LiquidGlass.qml") && view.open(QIODevice::ReadOnly)) {
+        engine.loadData(view.readAll(), QUrl::fromLocalFile(shared + "/settings/qt/Main.qml"));
+    } else {
+        // 3. 单独运行构建目录中的程序时使用内嵌材质，此时无需加载模糊插件。
+        engine.load(QUrl("qrc:/settings/qt/Main.qml"));
+    }
     if (engine.rootObjects().isEmpty()) return 1;
     return app.exec();
 }

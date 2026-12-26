@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import "../../../../../desktop-enhancer/glass" as Material
 import QtQuick.Controls as Controls
 
 Item {
@@ -19,19 +20,15 @@ Item {
     y: parent ? Math.round((parent.height-height)/2) : 0
 
     // 在原时钟文字后添加底色，保留当前字体、时间格式和秒数更新。
-    Rectangle {
+    Material.LiquidGlass {
         parent: status.anchorItem ?? status
         anchors.centerIn: parent
-        visible: status.available && !!status.anchorItem?.visible && opacity > 0
+        visible: !status.preview.glassFace && status.available && !!status.anchorItem?.visible && opacity > 0
         opacity: status.visible && status.unread > 0 ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: 260; easing.type: Easing.InOutSine } }
         width: status.width
         height: status.height
-        radius: height / 2
-        gradient: Gradient {
-            GradientStop { position: 0; color: "#417665" }
-            GradientStop { position: 1; color: "#346658" }
-        }
+        tint: "#8a146049"
         z: -0.5
     }
     // 中键随时查看未读列表，无未读时左键仍由原日历处理。

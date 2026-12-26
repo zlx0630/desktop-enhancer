@@ -1,9 +1,12 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
+import "../../../../../desktop-enhancer/glass" as Material
+import "../../../../../desktop-enhancer/glass/state" as Ambient
 import org.kde.kirigami as Kirigami
+import org.kde.plasma.core as PlasmaCore
 
-// 本屏共用一块玻璃底图。所有改动用 Binding 托管，进入编辑或卸载时恢复 Plasma 原值。
+// 只重绘本屏的顶栏背景。进入编辑或卸载时恢复 Plasma 原值。
 Item {
     id: glass
     required property Item grid
@@ -11,8 +14,40 @@ Item {
     required property QtObject title
     required property int inset
     required property real alpha
+    /**
+     * 由本屏的标题组件提供壁纸和电源状态。没有可用纹理时保留 KWin 模糊和渐变底色
+     */
+    property QtObject backdrop: null
+    Image {
+        id: strip
+        objectName: "panelWallpaperStrip"
+        visible: false
+        cache: false
+        asynchronous: true
+        source: glass.ready && !Ambient.Optics.registered && !glass.backdrop?.onBattery ? (glass.backdrop?.source ?? "") : ""
+    }
+    /**
+     * 与标题换窗共用系统速度，单位为毫秒。关闭动画时立即使用最终布局
+     */
+    property int transitionDuration: Math.round(Kirigami.Units.shortDuration * 1.5)
+    onTransitionDurationChanged: if (transitionDuration <= 0) titleSlide.complete()
     readonly property Item host: grid?.parent?.parent ?? null
     readonly property Item surface: plate
+    // 标题只保留实际图标槽的宽度。任务栏内的应用标志不跟随字色翻转。
+    property real titleIconWidth: 0
+    readonly property vector4d iconAreas: Qt.vector4d(plate.titleBox.x + 7,
+        plate.titleBox.x + 7 + titleIconWidth, plate.tasks.x, plate.tasks.right)
+    // 仅布局、输出或合成器可用性变化时合并发布。没有定时轮询。
+    readonly property bool publishable: ready && Ambient.Optics.registered && !!backdrop?.publishIcons
+    onPublishableChanged: if (publishable) publishIcons.restart()
+    onIconAreasChanged: if (publishable) publishIcons.restart()
+    readonly property var panelOutput: Window.window?.screen ?? null
+    onPanelOutputChanged: if (publishable) publishIcons.restart()
+    Timer {
+        id: publishIcons
+        interval: 0
+        onTriggered: if (glass.publishable) glass.backdrop.publishIcons(glass.iconAreas)
+    }
     readonly property var frames: panel?.children.filter(child =>
         String(child.imagePath ?? "").endsWith("widgets/panel-background")) ?? []
     readonly property bool ready: enabled && !!host && !!panel && frames.length > 0
@@ -46,12 +81,10 @@ Item {
         property: "panelMask"
         when: glass.ready
         value: {
-            if (!glass.ready) return undefined
-            // 面板悬浮时的原生偏移由 Plasma 添加一次，贴边时仍沿用同一套圆角。
+            if (!glass.ready || !glass.panel || !glass.title) return undefined
+            // Plasma 会把浮动偏移加回遮罩。各段已使用屏幕上沿作为原点。
             const offset = glass.panel.floatingTranslucentItemOffset
-            const p = glass.host.mapToItem(glass.panel, 0, 0)
-            return glass.title.glassMask(Qt.rect(p.x - offset.x, p.y - offset.y,
-                plate.width, plate.height), plate.radius)
+            return glass.title.glassMask(plate.sections, plate.radius, offset)
         }
     }
     Binding { target: glass.host; property: "anchors.leftMargin"; value: -2; when: glass.ready }
@@ -75,14 +108,21 @@ Item {
 
     // 数值为左右留白。两套顶栏的时钟和任务列表按原配置分别取值。
     readonly property var margins: ({
-        "org.kde.plasma.kickerdash": [4, 3],
-        "com.zlx.windowtitle": [4, 8],
+        "org.kde.plasma.kickerdash": [4, 6],
+        "com.zlx.windowtitle": [8, 13],
         "org.kde.plasma.digitalclock": inset === 2 ? [14, 14] : [12, 12],
         "org.kde.plasma.icontasks": [inset === 2 ? 12 : 9, 8],
         "com.zlx.lxpanellyrics": [13, 10],
-        "org.kde.plasma.showdesktop": [0, 6],
+        "org.kde.plasma.showdesktop": [6, 4],
         "org.kde.plasma.systemtray": [0, 0]
     })
+    // 每块屏幕只监听自己的应用面板，关闭后释放搜索框背景和文字配色绑定。
+    readonly property var dashboard: grid?.children.find(item =>
+        item.applet?.plasmoid?.pluginName === "org.kde.plasma.kickerdash")?.applet.fullRepresentationItem?.dashWindow ?? null
+    Instantiator {
+        active: glass.ready && !!glass.dashboard?.visible
+        delegate: DashboardGlass { host: glass.dashboard }
+    }
     Instantiator {
         active: glass.ready
         model: glass.grid?.children ?? []
@@ -90,23 +130,102 @@ Item {
             id: cell
             required property var modelData
             readonly property string plugin: modelData?.applet?.plasmoid?.pluginName ?? ""
-            readonly property var padding: glass.margins[plugin]
+            // 空任务栏和已收起的歌词仍有原生容器，按内容状态释放边距，避免宽度变化触发反复布局
+            readonly property var padding: {
+                if (plugin === "org.kde.plasma.icontasks" && plate.tasksEmpty) return [0, 0]
+                if (plugin === "com.zlx.lxpanellyrics" && modelData.applet.contentVisible === false) return [0, 0]
+                return glass.margins[plugin]
+            }
+            /**
+             * 时钟、托盘和歌词共用 Plasma 的弹窗容器，未匹配到窗口时保留原样
+             */
+            readonly property var popupContainers: plugin === "org.kde.plasma.digitalclock" || plugin === "org.kde.plasma.systemtray"
+                || plugin === "com.zlx.lxpanellyrics"
+                ? [...(modelData.applet.children ?? [])] : []
+            // 托盘直接绘制活动标记，时钟和歌词的标记在紧凑容器里。
+            property Item indicator: null
+            property Binding indicatorLink: Binding {
+                target: cell
+                property: "indicator"
+                // 插入或移除底线也会改变子项，等本轮原生布局完成后再交给委托。
+                delayed: true
+                value: {
+                    for (const container of cell.popupContainers) {
+                        if (container.imagePath === "widgets/tabbar") return container
+                        const mark = container.children.find(child => child.imagePath === "widgets/tabbar")
+                        if (mark) return mark
+                    }
+                    return null
+                }
+            }
+            property Instantiator activeLine: Instantiator {
+                active: !!cell.indicator
+                delegate: SelectionLine { indicator: cell.indicator }
+            }
+            /**
+             * 容器变动时重新定位弹窗。data 列表没有通知信号，不能直接放进属性绑定
+             */
+            property PlasmaCore.AppletPopup popup: null
+            onPopupContainersChanged: {
+                // 替换前先释放旧窗口的动画设置，只检查组件的直接容器。
+                popup = null
+                for (const container of popupContainers) {
+                    const window = container.data.find(item => item instanceof PlasmaCore.AppletPopup
+                        && item.objectName === "popupWindow")
+                    if (window) {
+                        popup = window
+                        break
+                    }
+                }
+            }
+            // 弹窗打开时才附上背景。托盘内部切换设备页会沿用同一个窗口。
+            property Instantiator popupSurface: Instantiator {
+                active: !!cell.popup?.visible
+                delegate: PopupGlass {
+                    host: cell.popup
+                    calendar: cell.plugin === "org.kde.plasma.digitalclock"
+                }
+            }
+            // 原生滑动会裁掉从图标展开的半幅画面。歌词保留自己的展开动画。
+            property Binding popupAnimation: Binding {
+                target: cell.popup
+                property: "animated"
+                when: !!cell.popup && cell.plugin !== "com.zlx.lxpanellyrics"
+                value: false
+                restoreMode: Binding.RestoreBindingOrValue
+            }
             readonly property int vertical: plugin === "org.kde.plasma.icontasks" ? 1 : glass.inset + 2
             readonly property string foreground: {
-                if (plugin === "org.kde.plasma.systemtray") return "#e6e6e6"
-                if (plugin === "com.zlx.windowtitle") return "#f3f3f3"
-                if (plugin === "org.kde.plasma.digitalclock" || plugin === "org.kde.plasma.kickerdash") return "#ffffff"
+                if (plugin === "org.kde.plasma.systemtray") return "#f4f6fa"
+                if (plugin === "com.zlx.windowtitle" || plugin === "org.kde.plasma.digitalclock"
+                        || plugin === "org.kde.plasma.kickerdash") return "#ffffff"
                 return ""
             }
             // 只为这些组件内实际绘制的文本和主题图标设色，保留彩色应用图标。
             property Instantiator ink: Instantiator {
                 model: cell.foreground ? glass.labels(cell.modelData) : []
-                delegate: Binding {
+                delegate: QtObject {
+                    id: inkItem
                     required property var modelData
-                    target: modelData instanceof Text ? modelData : (modelData?.Kirigami.Theme ?? null)
-                    property: modelData instanceof Text ? "color" : "textColor"
-                    value: cell.foreground
-                    when: !!target
+                    property Binding foreground: Binding {
+                        target: inkItem.modelData instanceof Text ? inkItem.modelData : (inkItem.modelData?.Kirigami.Theme ?? null)
+                        property: inkItem.modelData instanceof Text ? "color" : "textColor"
+                        value: cell.foreground
+                        when: !!target
+                    }
+                    // 用文字自带的一像素底影分隔亮色壁纸，图标不加阴影，也不用额外的模糊图层。
+                    property Binding shadow: Binding {
+                        target: inkItem.modelData instanceof Text ? inkItem.modelData : null
+                        property: "style"
+                        value: Text.Raised
+                        when: !!target
+                    }
+                    property Binding shadowColor: Binding {
+                        target: inkItem.shadow.target
+                        property: "styleColor"
+                        value: "#90091626"
+                        when: !!target
+                    }
                 }
             }
             property Binding left: Binding {
@@ -138,24 +257,185 @@ Item {
     // 时钟胶囊只创建一次，跟随布局移动，不改动时钟自身的事件处理。
     readonly property Item clockItem: grid?.children.find(
         child => child.applet?.plasmoid?.pluginName === "org.kde.plasma.digitalclock") ?? null
-    Rectangle {
+    /**
+     * 消息和音量提示都是网格外的浮层。只跟随本屏实际展开的一个，消息优先
+     */
+    readonly property Item status: grid?.parent?.children.find(
+        item => item.objectName === "messageIslandClock") ?? null
+    // 当前时钟上的通知预览，副屏可能没有
+    readonly property Item preview: status?.preview ?? null
+    readonly property Item meter: grid?.parent?.children.find(item => item.objectName === "clockMeter") ?? null
+    readonly property Item overlay: preview?.visible ? preview : (meter?.visible ? meter : null)
+    // 玻璃可透出下层内容。淡出整个原时钟，保留布局、定位与点击入口。
+    Binding {
+        target: glass.clockItem
+        property: "opacity"
+        value: Math.max(0, 1 - 3 * (glass.overlay?.progress ?? 0))
+        when: glass.ready && !!glass.clockItem && !!glass.overlay
+        restoreMode: Binding.RestoreBindingOrValue
+    }
+    // 只向同屏通知与音量组件提供布局，原时钟仍接收日历和未读点击。
+    Item {
+        id: clockFace
+        objectName: "panelClockGlass"
         parent: glass.clockItem
         visible: glass.ready && !!glass.clockItem
         enabled: false
-        z: -1
-        anchors.fill: parent
-        anchors.leftMargin: glass.inset === 2 ? -14 : -12
-        anchors.rightMargin: anchors.leftMargin
-        radius: height / 2
-        color: Qt.rgba(1, 1, 1, 0.155)
+        // 时钟的左右边距与面板布局一致
+        readonly property int inset: glass.inset === 2 ? 14 : 12
+        // 标题变长或小屏空间不足时停止向左展开，给两段之间保留间隙
+        readonly property real capacity: Math.max(plate.clock.width,
+            plate.clock.right - Math.max(4, plate.titleBox.right + plate.gap))
     }
-    Rectangle {
+
+    Item {
         id: plate
-        parent: glass.host
-        anchors.fill: parent
+        parent: glass.panel
         z: -1
         visible: glass.ready
-        radius: height / 2
-        color: Qt.rgba(21 / 255, 21 / 255, 21 / 255, glass.alpha)
+        width: glass.panel?.width ?? 0
+        height: glass.panel?.height ?? 0
+        // 大小顶栏分别留出三像素和两像素，保留原面板的满高点击区
+        readonly property int air: glass.inset + 1
+        // 标题和展开的时钟之间至少留出的透明间隙
+        readonly property int gap: 5
+        // 小段按短边收圆，遮罩与可见材质使用同一上限
+        readonly property real radius: Math.max(0, height / 2 - air)
+        // 组件表只在面板增删项目时重建，动画和时间跳秒均不遍历面板树
+        readonly property var cells: {
+            const result = {}
+            for (const cell of glass.grid?.children ?? []) {
+                const id = cell.applet?.plasmoid?.pluginName
+                if (id) result[id] = cell
+            }
+            return result
+        }
+        // 原生面板在首轮布局后才应用外层边距。逐层订阅水平偏移，避免背景停在初始坐标
+        readonly property real gridLeft: {
+            let left = 0
+            for (let item = glass.grid; item && item !== glass.panel; item = item.parent) left += item.x
+            return left
+        }
+        /**
+         * 保留各组件独立的原生命中区，背景只在实际内容范围外增加留白。
+         * @param cell 当前组件所在的网格单元
+         * @param padding 两端的额外宽度，单位为逻辑像素
+         * @return 组件在面板内的矩形，隐藏或未布局时返回空矩形
+         */
+        function box(cell: Item, padding: real): rect {
+            if (!cell?.visible || cell.width <= 0 || !cell.parent) return Qt.rect(0, 0, 0, 0)
+            return Qt.rect(gridLeft + cell.x - padding, air, cell.width + padding * 2, 2 * radius)
+        }
+
+        // 各段分别绑定原生几何。歌词隐藏时单元宽度为零，不生成占位胶囊
+        readonly property rect launcher: box(cells["org.kde.plasma.kickerdash"] ?? null, 3)
+        // 标题额外保留首尾图标和文字的内边距
+        readonly property rect titleBox: box(cells["com.zlx.windowtitle"] ?? null, 7)
+        // 原时钟与任务图标各自占用一段
+        readonly property rect clock: box(glass.clockItem, clockFace.inset)
+        // 只读取本屏任务栏过滤后的模型，固定图标和启动中的应用也计入
+        readonly property Item taskCell: cells["org.kde.plasma.icontasks"] ?? null
+        // 空容器仍可能有极小的正宽度。只有模型明确为空时才收起，兼容尚未完成加载的组件
+        readonly property bool tasksEmpty: taskCell?.applet?.tasksModel?.count === 0
+        // 遮罩、材质和图标保护区共用同一矩形，空任务栏不再额外增加左右各 5 像素
+        readonly property rect tasks: box(tasksEmpty ? null : taskCell, 5)
+        // 歌词只在实际播放时出现
+        readonly property rect lyrics: box(cells["com.zlx.lxpanellyrics"] ?? null, 7)
+        // 托盘自身已包含折叠箭头。仅合并相邻的显示桌面按钮，兼容反向布局与单独移除组件
+        readonly property var systemSections: {
+            const tray = box(cells["org.kde.plasma.systemtray"] ?? null, 3)
+            const desktop = box(cells["org.kde.plasma.showdesktop"] ?? null, 3)
+            if (!tray.width || !desktop.width
+                    || Math.max(tray.x, desktop.x) - Math.min(tray.right, desktop.right) > gap)
+                return [tray, desktop]
+            const left = Math.min(tray.x, desktop.x)
+            return [Qt.rect(left, air, Math.max(tray.right, desktop.right) - left, 2 * radius)]
+        }
+
+        // 标题改变时从当前帧接续。通知展开只借用空隙，不推动任务图标和托盘
+        property real titleEdge: titleBox.right
+        Behavior on titleEdge {
+            enabled: glass.ready && plate.titleBox.width > 0 && glass.transitionDuration > 0
+            NumberAnimation {
+                id: titleSlide
+                duration: glass.transitionDuration
+                easing.type: Easing.OutCubic
+            }
+        }
+        // 标题文字在玻璃揭开期间跟随同一边缘裁剪
+        readonly property bool titleMoving: titleSlide.running
+        // 给时钟留出固定间距，防止标题收缩与通知展开相遇时叠色
+        readonly property real titleRight: clock.width > 0 ? Math.min(titleEdge, capsule.x - gap) : titleEdge
+        // 时钟、通知和调节提示复用一块玻璃，右端始终对齐原时钟
+        readonly property rect capsule: {
+            const overlay = glass.overlay
+            if (!overlay || !clock.width) return clock
+            const w = Math.max(clock.width, Math.min(clockFace.capacity, overlay.width))
+            return Qt.rect(clock.right - w, clock.y, w, clock.height)
+        }
+        // 按当前帧的几何合并一次遮罩。小屏上各段只在原生边距内收窄
+        readonly property var sections: {
+            if (!glass.ready || width <= 0 || radius <= 0) return []
+            const title = Qt.rect(titleBox.x, air, titleBox.width > 0 ? titleRight - titleBox.x : 0, 2 * radius)
+            const boxes = [launcher, title, capsule, tasks, lyrics, ...systemSections]
+                .filter(b => b.width > 0).sort((a, b) => a.x - b.x)
+            const result = []
+            let edge = 1
+            for (let i = 0; i < boxes.length; ++i) {
+                const b = boxes[i]
+                const left = Math.max(edge, b.x)
+                const right = Math.min(b.right, i + 1 < boxes.length ? boxes[i + 1].x - 3 : width - 1)
+                if (right - left < 2) continue
+                result.push(Qt.rect(left, b.y, right - left, b.height))
+                edge = right + 3
+            }
+            return result
+        }
+        Repeater {
+            id: pieces
+            model: plate.sections.length
+            delegate: Material.LiquidGlass {
+                id: section
+                required property int index
+                // 只更新本段的位置和宽度，段数不变时复用原有绘制对象
+                readonly property rect bounds: plate.sections[index] ?? Qt.rect(0, 0, 0, 0)
+                x: bounds.x
+                y: bounds.y
+                width: bounds.width
+                height: bounds.height
+                radius: Math.min(plate.radius, width / 2, height / 2)
+                adaptive: true
+                outlined: false
+                // 扩展消息时加强弧面明暗，合成器未接管时沿用原有的深色底。
+                readonly property bool clockSection: plate.clock.width > 0 && bounds.x === plate.capsule.x
+                density: glass.alpha + (glass.overlay && clockSection ? 0.13 : 0)
+                curveOpacity: refracting ? density * 0.53 : 0
+                // 未读只改变时钟这一段的染色，时钟数字、预览和角标都保留原入口
+                tint: clockSection && !glass.overlay && glass.status?.unread > 0 ? "#8a146049" : "transparent"
+                Behavior on tint {
+                    enabled: glass.transitionDuration > 0
+                    ColorAnimation { duration: glass.transitionDuration }
+                }
+                texture: strip.status === Image.Ready && !glass.backdrop?.onBattery ? strip : null
+            }
+        }
+        PanelLens {
+            id: lens
+            area: glass.panel
+            // 优先观察本屏窗口的移动事件，避免在托盘上方加一层会抢走日历悬停的组件。
+            pointerSource: glass.backdrop?.enabled ? glass.backdrop : null
+            tracking: glass.ready && !glass.backdrop?.onBattery
+            // 指针移出或经过空隙时留在上一段，原地淡出
+            property Item lastSection: null
+            parent: lastSection ?? plate
+            // 仅移动一个光斑。命中判断与底图共用逻辑坐标，不向应用图标转发事件
+            readonly property Item hoveredSection: {
+                if (!position) return null
+                const index = plate.sections.findIndex(box => position.x >= box.x && position.x < box.right
+                    && position.y >= box.y && position.y < box.bottom)
+                return index >= 0 && index < pieces.count ? pieces.itemAt(index) : null
+            }
+            onHoveredSectionChanged: if (hoveredSection) lastSection = hoveredSection
+        }
     }
 }

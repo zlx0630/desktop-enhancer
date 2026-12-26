@@ -1,0 +1,614 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <core/rendertarget.h>
+#include <core/renderviewport.h>
+#include <effect/offscreeneffect.h>
+#include <effect/effecthandler.h>
+#include <effect/effectwindow.h>
+#include <opengl/eglcontext.h>
+#include <opengl/glframebuffer.h>
+#include <opengl/glshader.h>
+#include <opengl/glshadermanager.h>
+#include <opengl/gltexture.h>
+#include <opengl/glvertexbuffer.h>
+#include <wayland/surface.h>
+
+#include <QColor>
+#include <QDBusConnection>
+#include <QDBusPendingReply>
+#include <QDBusServiceWatcher>
+#include <QJsonDocument>
+#include <QScopedValueRollback>
+#include <QWindow>
+#include <algorithm>
+
+namespace KWin {
+namespace {
+const QString plasmaService = QStringLiteral("org.kde.plasmashell");
+const QString palettePath = QStringLiteral("/DesktopEnhancer/Wallpaper");
+const QString paletteInterface = QStringLiteral("com.zlx.Desktop.Wallpaper");
+const QString propertiesInterface = QStringLiteral("org.freedesktop.DBus.Properties");
+
+// 只存放系统模糊后的降采样底图，边缘折射与前景字色共用这块纹理。
+struct Scratch {
+    std::unique_ptr<GLTexture> image;
+    std::unique_ptr<GLFramebuffer> target;
+
+    /**
+     * 只扩充不足的缓冲区，避免面板动画和双屏交替绘制时反复申请纹理。
+     * @param size 缩小后的纹理尺寸，单位为像素
+     * @return 资源不可用时返回 false，继续系统原有绘制
+     */
+    bool reserve(QSize size) {
+        if (image && size.expandedTo(image->size()) == image->size()) return true;
+        // 1. 分别复用窄条和弹窗的显存，不为窄条分配整个屏幕。
+        if (image) size = size.expandedTo(image->size());
+        auto texture = GLTexture::allocate(GL_RGBA8, size);
+        if (!texture) return false;
+        texture->setFilter(GL_LINEAR);
+        texture->setWrapMode(GL_CLAMP_TO_EDGE);
+
+        // 2. 确认新附件有效再释放旧的帧缓冲。
+        auto framebuffer = std::make_unique<GLFramebuffer>(texture.get());
+        if (!framebuffer->valid()) return false;
+        target = std::move(framebuffer);
+        image = std::move(texture);
+        return true;
+    }
+};
+
+// 只有本轮真实重绘过的区域允许取样。box 始终保留整个圆角轮廓，避免局部重绘产生假边。
+struct Patch {
+    Rect box;
+    Rect dirty;
+    Rect ambient;
+};
+struct Frame {
+    EffectWindow *window = nullptr;
+    bool candidate = false;
+    bool launcher = false;
+    // 弹窗和设置页的实色选中块自带浅字，不跟随窗口背后的亮度反色。
+    bool solidSelections = false;
+    // 启动器只判断各处明暗，文字与图标仍由 KWin 原分辨率绘制。
+    int step = 2;
+    Scratch *scratch = nullptr;
+    Rect bounds;
+    float radius = 12;
+    QVarLengthArray<Patch, 12> patches;
+};
+
+/**
+ * 从 Plasma 已提交的模糊区域识别各个独立的玻璃轮廓。
+ * @param window 当前窗口，内部窗口通过 kwin_blur 提供区域
+ * @param frame 保存宿主类型和圆角，以便前景和底图使用一致的逻辑坐标
+ * @return 仅返回有玻璃背景的受支持窗口轮廓
+ */
+QList<Rect> shapes(EffectWindow *window, Frame &frame) {
+    float &radius = frame.radius;
+    // 1. 限定到顶栏、小组件、任务提示、设置中心和原生窗口切换器。
+    const auto name = window->windowClass();
+    const bool plasma = name.startsWith(QLatin1String("plasmashell "));
+    const bool panel = plasma && window->isDock() && window->height() <= 76;
+    // 原生输入面板由 KWin 托管，XWayland 下只认 Fcitx 自己的组合框，不匹配宿主应用的菜单。
+    const bool xCandidate = window->isX11Client() && window->isComboBox() && name == QLatin1String("fcitx fcitx");
+    const bool ime = window->isInputMethod() || xCandidate;
+    const bool settings = name.startsWith(QLatin1String("desktop-enhancer-settings "));
+    const bool popup = plasma && (window->isAppletPopup() || window->isTooltip() || window->isPopupWindow());
+    auto *internal = window->internalWindow();
+    // Plasma 会将声明为 ToolTip 的切换器改为 SplashScreen。通过内部弹窗和圆角模糊属性识别。
+    const bool tabbox = internal && window->isPopupWindow() && internal->inherits("PlasmaQuick::Dialog");
+    // 全屏启动器与桌面由同一进程绘制，只处理跳过任务切换的普通全屏窗口。
+    frame.launcher = name == QLatin1String("plasmashell org.kde.plasmashell") &&
+        window->isFullScreen() && window->isNormalWindow() && window->isSkipSwitcher();
+    if (!panel && !settings && !popup && !tabbox && !ime && !frame.launcher) return {};
+
+    // 2. 用窗口内容区裁切无限或越界遮罩，排除阴影和装饰。
+    RegionF region;
+    if (tabbox) {
+        region = internal->property("kwin_blur").value<RegionF>();
+    } else if (auto *surface = window->surface()) {
+        region = surface->blurRegion();
+    }
+    const RectF content = window->contentsRect();
+    // X11 模糊遮罩由 KWin 的 X 属性处理，Wayland 表面不一定暴露对应区域。
+    if (frame.launcher) {
+        frame.step = 8;
+        return {window->frameGeometry().rounded()};
+    }
+    if (region.isEmpty() && xCandidate && content.width() > 32 && content.height() > 32) {
+        region = RegionF(content.adjusted(16, 16, -16, -16));
+    } else {
+        region = region.translated(content.topLeft()) & content;
+    }
+    if (region.isEmpty() || region.rects().size() > 1024) return {};
+    const RectF bounds = region.boundingRect();
+    if (bounds.isEmpty()) return {};
+    if (!panel) {
+        frame.candidate = ime;
+        frame.solidSelections = settings || window->isAppletPopup();
+        // 消息列表的圆角比系统弹窗更大。用遮罩首行的缩进区分二者，避免给透明圆角补色。
+        const qreal inset = region.rects().front().left() - bounds.left();
+        if (tabbox) radius = 30;
+        else if (ime) radius = 14;
+        else if (settings) radius = 0;
+        else if (inset >= 15) radius = 24;
+        else if (window->isTooltip()) radius = 14;
+        return {bounds.translated(window->pos()).rounded()};
+    }
+    radius = 40;
+
+    // 3. 将圆角遮罩按横向投影合并。保持段间留白，即使歌词与时间处于不同高度。
+    QList<Rect> result;
+    for (const auto &part : region.rects()) {
+        Rect piece = part.translated(window->pos()).rounded();
+        if (piece.isEmpty()) continue;
+        for (auto it = result.begin(); it != result.end();) {
+            if (it->left() < piece.right() && piece.left() < it->right()) {
+                piece = piece.united(*it);
+                it = result.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        result.append(piece);
+        if (result.size() > 24) return {};
+    }
+    return result;
+}
+}
+
+class Optics final : public OffscreenEffect {
+    Q_OBJECT
+    Q_PROPERTY(bool onBattery READ onBattery)
+    Q_PROPERTY(bool shaderReady READ shaderReady)
+    Q_PROPERTY(QString shaderRoot READ shaderRoot CONSTANT)
+    Q_PROPERTY(bool adaptiveText READ adaptiveText CONSTANT)
+    Q_PROPERTY(qulonglong scratchBytes READ scratchBytes)
+    Q_PROPERTY(qulonglong drawCount READ drawCount)
+    Q_PROPERTY(qulonglong switcherDrawCount READ switcherDrawCount)
+    Q_PROPERTY(QString wallpaperAccents READ wallpaperAccents)
+
+    // 每个输出只保留两个图标区的横向边界，窗口标题和图像均留在原进程。
+    QHash<QString, QVector4D> panelIcons;
+    // 仅保存每个输出的主色，壁纸采样及文件访问均由 Plasma 完成。
+    QHash<QString, QVector3D> accents;
+    quint64 paletteGeneration = 0;
+    Scratch strip;
+    Scratch popup;
+    Frame *current = nullptr;
+    std::unique_ptr<GLShader> shader;
+    std::unique_ptr<GLShader> ink;
+    bool battery = true;
+    bool failed = false;
+    bool blur = false;
+    bool announced = false;
+    quint64 generation = 0;
+    quint64 draws = 0;
+    quint64 switcherDraws = 0;
+    const QString service = QStringLiteral("org.freedesktop.UPower");
+    const QString path = QStringLiteral("/org/freedesktop/UPower");
+
+public:
+    Optics() {
+        // 1. 只监听供电切换，不轮询电池或面板状态。
+        auto bus = QDBusConnection::systemBus();
+        bus.connect(service, path, QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("PropertiesChanged"),
+                    this, SLOT(powerChanged(QString,QVariantMap,QStringList)));
+        auto *watcher = new QDBusServiceWatcher(service, bus, QDBusServiceWatcher::WatchForOwnerChange, this);
+        connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this, [this] {
+            setBattery(true);
+            readPower();
+        });
+        QDBusConnection::sessionBus().connect(QStringLiteral("org.kde.plasmashell"),
+            QStringLiteral("/DesktopEnhancer"), QStringLiteral("com.zlx.Desktop.Optics"),
+            QStringLiteral("PanelIcons"), this, SLOT(updateIcons(QString,int,int,int,int)));
+        // 2. 先接收换图信号，再异步读取已有面板的颜色，兼容两种启动顺序。
+        auto session = QDBusConnection::sessionBus();
+        session.connect(plasmaService, palettePath, propertiesInterface, QStringLiteral("PropertiesChanged"),
+                        this, SLOT(paletteChanged(QString,QVariantMap,QStringList)));
+        auto *panels = new QDBusServiceWatcher(plasmaService, session, QDBusServiceWatcher::WatchForOwnerChange, this);
+        connect(panels, &QDBusServiceWatcher::serviceOwnerChanged, this,
+                [this](const QString &, const QString &, const QString &owner) {
+            setPalette({});
+            if (!owner.isEmpty()) readPalette();
+        });
+        readPalette();
+        // 3. 在首次异步读取完成前保持节能模式。
+        readPower();
+    }
+    ~Optics() override {
+        announce(false);
+        if (shader || ink || strip.image || popup.image) {
+            effects->makeOpenGLContextCurrent();
+            release();
+            ink.reset();
+            shader.reset();
+            effects->addRepaintFull();
+        }
+    }
+    bool onBattery() const { return battery; }
+    bool shaderReady() const { return shader && ink; }
+    // 热切换后可通过 KWin 核对实际使用的着色器资源目录。
+    QString shaderRoot() const { return QStringLiteral(ZLX_OPTICS_ROOT); }
+    // 热换时辨别仍映射在当前会话中的旧版染色插件。
+    bool adaptiveText() const { return true; }
+    /**
+     * @return 两个 RGBA8 采样纹理的有效字节数，不含 KWin 的离屏前景、驱动对齐和缓存开销
+     */
+    quint64 scratchBytes() const {
+        quint64 bytes = 0;
+        for (const auto *texture : {strip.image.get(), popup.image.get()}) {
+            if (texture) bytes += 4ULL * texture->size().width() * texture->size().height();
+        }
+        return bytes;
+    }
+    quint64 drawCount() const { return draws; }
+    quint64 switcherDrawCount() const { return switcherDraws; }
+    // 只在查询特效信息时格式化各屏颜色，便于核对输入法与面板是否同步。
+    QString wallpaperAccents() const {
+        QStringList values;
+        for (auto it = accents.cbegin(); it != accents.cend(); ++it)
+            values << it.key() + '=' + QColor::fromRgbF(it->x(), it->y(), it->z()).name();
+        return values.join(' ');
+    }
+    bool blocksDirectScanout() const override { return false; }
+    int requestedEffectChainPosition() const override { return 98; }
+    bool isActive() const override {
+        return !battery && !failed && !effects->isScreenLocked() && !effects->activeFullScreenEffect();
+    }
+    void prePaintScreen(ScreenPrePaintData &data) override {
+        // 系统模糊停用时，不允许把清晰的背景直接透给控件。
+        blur = effects->isEffectLoaded(QStringLiteral("blur"));
+        if (!blur) announce(false);
+        effects->prePaintScreen(data);
+    }
+
+    bool paintWindow(const RenderTarget &target, const RenderViewport &view, EffectWindow *window,
+                     int mask, const Region &damage, WindowPaintData &data) override {
+        // 1. 只准备普通 SDR 输出的几何，等系统模糊完成再读取底图。
+        Frame frame;
+        if (blur && !current && eligible(target, window, mask, data)) prepare(frame, view, window, damage);
+
+        // 2. 限制采样有效期到同一次 paintWindow 调用，嵌套预览不复用主屏纹理。
+        QScopedValueRollback<Frame *> guard(current, &frame);
+        return effects->paintWindow(target, view, window, mask, damage, data);
+    }
+
+    bool drawWindow(const RenderTarget &target, const RenderViewport &view, EffectWindow *window,
+                    int mask, const Region &damage, WindowPaintData &data) override {
+        // 1. 背景已经模糊，分开处理弧边与前景，防止字形参与折射。
+        if (!current || current->window != window || !eligible(target, window, mask, data))
+            return effects->drawWindow(target, view, window, mask, damage, data);
+        Frame &frame = *current;
+        const bool sampled = paintLens(frame, target, view, window->opacity() * data.opacity());
+        frame.window = nullptr;
+        if (!sampled)
+            return effects->drawWindow(target, view, window, mask, damage, data);
+
+        // 2. 窗口纹理包含阴影。将其映射到玻璃局部坐标，排除切换器中的真实预览。
+        redirect(window);
+        setShader(window, ink.get());
+        ShaderBinder bind(ink.get());
+        const auto geometry = window->expandedGeometry().translated(-frame.bounds.topLeft());
+        const QSize size = frame.scratch->image->size();
+        QVector4D icons;
+        const auto offset = window->pos() - frame.bounds.topLeft();
+        if (window->isDock() && window->screen()) {
+            icons = panelIcons.value(window->screen()->name());
+            icons += QVector4D(offset.x(), offset.x(), offset.x(), offset.x());
+        }
+        // 消息列表的图标列起于卡片内边距，标题行仍需参与反色。
+        QRectF preview;
+        if (frame.radius == 24 && frame.bounds.width() == 432 && window->isAppletPopup())
+            preview = QRectF(25, 56, 32, frame.bounds.height() - 56);
+        QRectF selection;
+        if (auto *dialog = window->internalWindow()) {
+            selection = dialog->property("zlxSelection").toRectF().translated(offset);
+            preview = dialog->property("zlxPreview").toRectF();
+            preview.translate(offset);
+            const auto column = dialog->property("zlxIcons").toRectF().translated(offset);
+            icons = QVector4D(column.left(), column.right(), 0, 0);
+        }
+        ink->setUniform("windowBox", QVector4D(geometry.x(), geometry.y(), geometry.width(), geometry.height()));
+        ink->setUniform("icons", icons);
+        ink->setUniform("preview", QVector4D(preview.x(), preview.y(), preview.width(), preview.height()));
+        ink->setUniform("selection", QVector4D(selection.x(), selection.y(), selection.width(), selection.height()));
+        ink->setUniform("extent", QVector2D(frame.bounds.width(), frame.bounds.height()));
+        const float scale = 1.0f / frame.step;
+        ink->setUniform("sampleScale", QVector2D(scale / size.width(), scale / size.height()));
+        ink->setUniform("launcher", frame.launcher ? 1 : 0);
+        ink->setUniform("solidSelections", frame.solidSelections ? 1 : 0);
+        ink->setUniform("inputBase", frame.candidate ? 0.61f : 0.0f);
+        if (frame.candidate) {
+            // HDR 合成时网页的白色可能远低于纹理满值。按本轮绘制目标的参考白换算亮度平方阈值。
+            const auto &colors = target.colorDescription();
+            const double encoded = colors->transferFunction().whiteNitsToEncoded(colors->referenceLuminance());
+            const float white = encoded > 0.0 && encoded < 1.0 ? float(encoded) : 1.0f;
+            ink->setUniform("candidateThreshold", 0.278f * white * white);
+        }
+        // 只有输入法候选窗由合成器上色，切换器在 QML 里使用同一份色表。
+        const auto accent = frame.candidate && window->screen()
+            ? accents.value(window->screen()->name()) : QVector3D();
+        ink->setUniform("accent", accent);
+
+        // 3. 单元零由 KWin 绑定前景。只在绘制这扇窗口时复用背景纹理，不读回 CPU。
+        ink->setUniform("sampler", 0);
+        ink->setUniform("backdrop", 5);
+        glActiveTexture(GL_TEXTURE5);
+        frame.scratch->image->bind();
+        glActiveTexture(GL_TEXTURE0);
+        const bool result = OffscreenEffect::drawWindow(target, view, window, mask, damage, data);
+        glActiveTexture(GL_TEXTURE5);
+        frame.scratch->image->unbind();
+        glActiveTexture(GL_TEXTURE0);
+        return result;
+    }
+
+private Q_SLOTS:
+    void paletteChanged(const QString &iface, const QVariantMap &changed, const QStringList &invalid) {
+        if (iface != paletteInterface) return;
+        if (changed.contains("Colors")) setPalette(changed.value("Colors").toString());
+        else if (invalid.contains("Colors")) readPalette();
+    }
+
+    // 图标列更新时只重绘所属顶栏，静态桌面不请求下一帧。
+    void updateIcons(const QString &screen, int left, int right, int start, int end) {
+        const QVector4D areas(left, right, start, end);
+        if (panelIcons.value(screen) == areas) return;
+        panelIcons.insert(screen, areas);
+        for (auto *window : effects->stackingOrder()) {
+            if (window->isDock() && window->screen() && window->screen()->name() == screen)
+                effects->addRepaint(window->frameGeometry().rounded());
+        }
+    }
+    void powerChanged(const QString &iface, const QVariantMap &values, const QStringList &invalid) {
+        if (iface != service) return;
+        // 新通知优先于仍在传输中的旧查询。
+        if (values.contains("OnBattery")) {
+            ++generation;
+            setBattery(values.value("OnBattery").toBool());
+        } else if (invalid.contains("OnBattery")) {
+            setBattery(true);
+            readPower();
+        }
+    }
+
+private:
+    // 热加载时读取一次，避免旧请求在新壁纸生效后覆盖主色。
+    void readPalette() {
+        auto request = QDBusMessage::createMethodCall(plasmaService, palettePath, propertiesInterface, "Get");
+        request.setAutoStartService(false);
+        request << paletteInterface << QStringLiteral("Colors");
+        auto *job = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(request), this);
+        connect(job, &QDBusPendingCallWatcher::finished, this, [this, job, pending = ++paletteGeneration] {
+            QDBusPendingReply<QDBusVariant> reply = *job;
+            job->deleteLater();
+            if (pending == paletteGeneration && reply.isValid())
+                setPalette(reply.value().variant().toString());
+        });
+    }
+
+    /**
+     * 缓存各屏选中颜色。已有的输入法候选窗可在原地换色。
+     * @param palette 屏幕名到 RGB 色值的 JSON 映射，无效或断开的输出使用原有主题。
+     */
+    void setPalette(const QString &palette) {
+        // 1. 在属性更新时完成色值解析，不在逐帧合成中转换字符串。
+        ++paletteGeneration;
+        const auto colors = QJsonDocument::fromJson(palette.toUtf8()).toVariant().toMap();
+        QHash<QString, QVector3D> next;
+        for (auto it = colors.cbegin(); it != colors.cend(); ++it) {
+            const QColor color = QColor::fromString(it.value().toString());
+            if (color.isValid()) next.insert(it.key(), QVector3D(color.redF(), color.greenF(), color.blueF()));
+        }
+        if (next == accents) return;
+        accents.swap(next);
+        // 2. 切换器由 QML 异步刷新，仅输入法需要显式请求重绘。
+        for (auto *window : effects->stackingOrder()) {
+            if (window->isInputMethod() || (window->isX11Client() && window->isComboBox()
+                                          && window->windowClass() == QLatin1String("fcitx fcitx")))
+                effects->addRepaint(window->frameGeometry().rounded());
+        }
+    }
+
+    /**
+     * 只在状态改变时异步发布一个会话总线名称，不传递窗口内容，不等待总线回复。
+     * @param ready 原生模糊和折射都已成功绘制时为 true
+     */
+    void announce(bool ready) {
+        if (announced == ready) return;
+        announced = ready;
+        const QString dbus = QStringLiteral("org.freedesktop.DBus");
+        auto call = QDBusMessage::createMethodCall(dbus, "/org/freedesktop/DBus", dbus,
+            ready ? QStringLiteral("RequestName") : QStringLiteral("ReleaseName"));
+        call << QStringLiteral("com.zlx.Desktop.Optics");
+        // 已被占用时不排队，避免特效卸载后仍持有名称。
+        if (ready) call << uint(4);
+        QDBusConnection::sessionBus().call(call, QDBus::NoBlock);
+    }
+    void readPower() {
+        // 总线不可用时保留原生模糊，避免在供电未知时增加 GPU 工作。
+        auto request = QDBusMessage::createMethodCall(service, path, "org.freedesktop.DBus.Properties", "Get");
+        request << service << QStringLiteral("OnBattery");
+        auto *job = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(request), this);
+        connect(job, &QDBusPendingCallWatcher::finished, this, [this, job, serial = ++generation] {
+            const QDBusPendingReply<QDBusVariant> reply = *job;
+            job->deleteLater();
+            if (serial != generation || reply.isError()) return;
+            const auto value = reply.value().variant();
+            setBattery(value.typeId() != QMetaType::Bool || value.toBool());
+        });
+    }
+    void setBattery(bool value) {
+        if (battery == value) return;
+        battery = value;
+        if (battery) announce(false);
+        if (battery && effects->makeOpenGLContextCurrent()) release();
+        effects->addRepaintFull();
+    }
+    void release() {
+        // 帧缓冲先于它引用的纹理析构。
+        strip.target.reset();
+        popup.target.reset();
+        strip.image.reset();
+        popup.image.reset();
+    }
+
+    bool eligible(const RenderTarget &target, EffectWindow *window, int mask, const WindowPaintData &data) const {
+        if (window->isDeleted() || window->isLockScreen() || !target.framebuffer() ||
+            target.framebuffer() != GLFramebuffer::currentFramebuffer() || (mask & PAINT_WINDOW_TRANSFORMED) ||
+            data.xTranslation() || data.yTranslation() || data.xScale() != 1 || data.yScale() != 1) return false;
+        // 旋转输出或缺少直接复制支持时，KWin 会改用共享顶点缓冲绘制。避免改写已绑定的玻璃几何。
+        const auto *context = EglContext::currentContext();
+        if (!context || !context->supportsBlits()) return false;
+        const auto transform = target.texture() ? target.texture()->contentTransform() : OutputTransform();
+        if (transform != OutputTransform::Normal && transform != OutputTransform::FlipX &&
+            transform != OutputTransform::FlipY) return false;
+        const auto type = target.colorDescription()->transferFunction().type;
+        return type == TransferFunction::sRGB || type == TransferFunction::gamma22;
+    }
+
+    void prepare(Frame &frame, const RenderViewport &view, EffectWindow *window, const Region &damage);
+    bool paintLens(Frame &frame, const RenderTarget &target, const RenderViewport &view, float opacity);
+};
+
+/**
+ * 为本轮实际重绘的玻璃区域准备采样范围和缓冲区。
+ * @param frame 本次合成的局部状态，失败时保持未绑定
+ * @param view 当前显示器的视口和缩放
+ * @param window 即将绘制的玻璃窗口
+ * @param damage 本轮有效的设备像素区域
+ */
+void Optics::prepare(Frame &frame, const RenderViewport &view, EffectWindow *window, const Region &damage) {
+    // 1. 只处理单屏已知的玻璃外形，启动器按较低分辨率采样，限制总显存。
+    const auto boxes = shapes(window, frame);
+    if (boxes.isEmpty()) return;
+    for (const auto &box : boxes) frame.bounds = frame.bounds.united(box);
+    const auto &bounds = frame.bounds;
+    if (bounds.isEmpty() || !view.renderRect().contains(bounds)) return;
+    const bool panel = window->isDock();
+    if (frame.launcher) {
+        if (bounds.width() > 5760 || bounds.height() > 3240) return;
+    } else if (panel ? (bounds.width() > 5760 || bounds.height() > 80)
+                     : (bounds.width() > 1920 || bounds.height() > 1200)) return;
+    const auto repaint = damage == Region::infinite() ? Region(bounds) : view.mapFromDeviceCoordinatesContained(damage) & bounds;
+    if (repaint.isEmpty() || repaint.rects().size() > 24) return;
+
+    // 2. 着色器首次遇到目标窗口才编译。失败后不再逐帧重试。
+    if (!shader) {
+        const auto root = shaderRoot();
+        shader = ShaderManager::instance()->generateShaderFromFile(ShaderTrait::MapTexture,
+            root + QStringLiteral("lens.vert"), root + QStringLiteral("lens.frag"));
+        ink = ShaderManager::instance()->generateShaderFromFile(ShaderTrait::MapTexture,
+            QString(), root + QStringLiteral("ink.frag"));
+        if (!shader || !ink) {
+            failed = true;
+            return;
+        }
+    }
+
+    // 3. 同帧多块脏区按各自的位置存放，避免后一块覆盖前一区域的文字取样。
+    const auto reduced = [&](const Rect &area) {
+        const int x = area.x() - bounds.x();
+        const int y = area.y() - bounds.y();
+        const int step = frame.step;
+        return Rect(x / step, y / step, (area.width() + x % step + step - 1) / step,
+                    (area.height() + y % step + step - 1) / step);
+    };
+    Scratch &scratch = panel ? strip : popup;
+    if (!scratch.reserve(reduced(bounds).size())) {
+        failed = true;
+        announce(false);
+        release();
+        return;
+    }
+    for (const auto &dirty : repaint.rects()) {
+        const Rect ambient = reduced(dirty);
+        for (const auto &box : boxes) {
+            if (dirty.intersects(box)) frame.patches.append({box, dirty, ambient});
+        }
+    }
+    frame.window = window;
+    frame.scratch = &scratch;
+}
+
+/**
+ * 在系统已模糊的表面叠加亮度补偿与边缘折射，保留原生裁切和控件的绘制顺序。
+ * @param frame 当前窗口的有效采样，离开 paintWindow 后不再使用
+ * @param target 当前的合成目标
+ * @param view 当前输出的坐标变换
+ * @param opacity 窗口与动效合成后的不透明度
+ * @return 有可供前景复用的底图时为 true
+ */
+bool Optics::paintLens(Frame &frame, const RenderTarget &target, const RenderViewport &view, float opacity) {
+    if (frame.patches.empty() || opacity <= 0) return false;
+    // 全屏启动器已有原生模糊边缘，无需绘制覆盖整个屏幕的折射层。
+    if (frame.launcher) {
+        for (const auto &part : frame.patches) {
+            if (!frame.scratch->target->blitFromRenderTarget(target, view, part.dirty, part.ambient)) return false;
+        }
+        ++draws;
+        return true;
+    }
+    // 1. 一次提交所有分段的几何。只绘制与本帧有效底图相交的部分。
+    auto *vbo = GLVertexBuffer::streamingBuffer();
+    vbo->reset();
+    vbo->setAttribLayout(std::span(GLVertexBuffer::GLVertex2DLayout), sizeof(GLVertex2D));
+    auto vertices = vbo->map<GLVertex2D>(frame.patches.size() * 6);
+    if (!vertices) return false;
+    int index = 0;
+    for (const auto &patch : frame.patches) {
+        const Rect part = patch.box & patch.dirty;
+        const Rect scaled = part.scaled(view.scale()).rounded();
+        const Rect local = part.translated(-frame.bounds.topLeft());
+        const auto corner = [&](int x, int y) {
+            return GLVertex2D{QVector2D(scaled.x() + x * scaled.width(), scaled.y() + y * scaled.height()),
+                              QVector2D(local.x() + x * local.width(), local.y() + y * local.height())};
+        };
+        for (const auto &point : {corner(0,0), corner(1,0), corner(0,1), corner(0,1), corner(1,0), corner(1,1)})
+            (*vertices)[index++] = point;
+    }
+    vbo->unmap();
+
+    // 2. 复用缩小的原生模糊结果调节透色。局部纹理始终与正在写入的输出目标分离。
+    auto &scratch = *frame.scratch;
+    const auto size = scratch.image->size();
+    const bool panel = frame.window->isDock();
+    ShaderBinder bind(shader.get());
+    shader->setUniform("projection", view.projectionMatrix());
+    shader->setUniform("backdrop", 0);
+    shader->setUniform("texel", QVector2D(1.0f / size.width(), 1.0f / size.height()));
+    shader->setUniform("opacity", opacity);
+    shader->setUniform("panel", panel ? 1.0f : 0.0f);
+    shader->setUniform("cornerRadius", frame.radius);
+    const auto uniform = [](const Rect &r) { return QVector4D(r.x(), r.y(), r.width(), r.height()); };
+    Rect lastDirty;
+    vbo->bindArrays();
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    for (qsizetype i = 0; i < frame.patches.size(); ++i) {
+        const auto &patch = frame.patches[i];
+        if (patch.dirty != lastDirty) {
+            if (!scratch.target->blitFromRenderTarget(target, view, patch.dirty, patch.ambient)) break;
+            lastDirty = patch.dirty;
+            shader->setUniform("valid", uniform(lastDirty.translated(-frame.bounds.topLeft())));
+            shader->setUniform("ambient", uniform(patch.ambient));
+            scratch.image->bind();
+        }
+        shader->setUniform("box", uniform(patch.box.translated(-frame.bounds.topLeft())));
+        vbo->draw(GL_TRIANGLES, int(i * 6), 6);
+    }
+    // 3. 还原 KWin 窗口绘制所需状态，不请求下一帧。
+    scratch.image->unbind();
+    glDisable(GL_BLEND);
+    vbo->unbindArrays();
+    if (!lastDirty.isEmpty()) {
+        ++draws;
+        if (frame.window->internalWindow()) ++switcherDraws;
+        announce(true);
+    }
+    return !lastDirty.isEmpty();
+}
+
+KWIN_EFFECT_FACTORY_SUPPORTED_ENABLED(Optics, "metadata.json", return effects->isOpenGLCompositing();, return false;)
+}
+#include "Optics.moc"

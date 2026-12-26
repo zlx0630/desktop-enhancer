@@ -1,23 +1,31 @@
 /*
- * 只调整弹出菜单和浮层，保持按钮、面板和输入框原有外观。
+ * 统一移除浮层外侧的投影，保留按钮和选中项的反馈。
  */
-menu, popup {
+menu, popup, dialog, tooltip {
+    box-shadow: none;
+}
+
+/*
+ * 其余浮层沿用原有圆角，菜单的玻璃底色不扩散到组合框和提示框。
+ */
+popup {
     border-radius: 12px;
 }
 
 /*
- * 仅加深菜单底板，保留系统窗口配色和按壁纸选取的强调色。
+ * Union 无法请求背景模糊，沿用 LiquidGlass.qml 在无模糊时的蓝灰底色和不透明度。
  */
 menu {
-    background-color: mix(var(--window-background-color), rgb(0, 0, 0), 0.16);
+    background-color: rgba(23, 35, 57, 0.94);
+    color: rgb(241, 246, 252);
+    border-radius: 16px;
     border: none;
     padding: 6px;
-    margin: 24px;
-    box-shadow: 0px 4px 20px 0px rgba(0, 0, 0, 0.30);
+    margin: 0px;
 }
 
 /*
- * 行内留出图标和文字间距，子菜单展开时沿用悬停底色。
+ * 高光混入系统强调色。展开子菜单时保留父项高光，键盘和鼠标沿用相同的选中反馈。
  */
 menu menuitem {
     height: 34px;
@@ -25,21 +33,26 @@ menu menuitem {
     padding: 6px;
     padding-left: 8px;
     padding-right: 8px;
-    border-radius: 7px;
+    border-radius: 10px;
+    color: rgb(241, 246, 252);
 
     &:hovered, &.with-submenu:highlighted {
-        background-color: mix(mix(var(--window-background-color), var(--window-text-color), 0.12), var(--highlight-color), 0.15);
+        background-color: modify-color(mix(rgb(221, 240, 255), var(--highlight-color), 0.28) set-alpha 0.22);
         border: none;
     }
 
     &:pressed, &.with-submenu:pressed {
-        background-color: var(--highlight-color);
-        color: var(--highlight-text-color);
+        background-color: modify-color(mix(rgb(221, 240, 255), var(--highlight-color), 0.42) set-alpha 0.32);
+        color: rgb(255, 255, 255);
         border: none;
     }
 
     shortcuttext {
-        color: mix(var(--window-background-color), var(--window-text-color), 0.65);
+        color: rgb(206, 222, 242);
+    }
+
+    &:disabled, &:disabled shortcuttext {
+        color: rgba(211, 224, 242, 0.60);
     }
 }
 
@@ -50,5 +63,5 @@ menu menuseparator {
     inset: 4px;
     inset-left: 10px;
     inset-right: 10px;
-    background-color: modify-color(var(--window-text-color) set-alpha 0.12);
+    background-color: rgba(216, 232, 251, 0.16);
 }

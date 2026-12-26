@@ -1,0 +1,15 @@
+{
+    "KPackageStructure": "KWin/Effect",
+    "KPlugin": {
+        "Id": "panelbloom",
+        "Name": "Top Panel Popups",
+        "Name[zh_CN]": "顶栏弹窗展开",
+        "Description": "Open and close Plasma popups at their top panel icons",
+        "Description[zh_CN]": "让日历和托盘弹窗从本屏顶栏图标展开，关闭时回到原处",
+        "Category": "Appearance",
+        "EnabledByDefault": false,
+        "License": "MIT"
+    },
+    "X-KDE-Ordering": 55,
+    "X-Plasma-API": "javascript"
+}

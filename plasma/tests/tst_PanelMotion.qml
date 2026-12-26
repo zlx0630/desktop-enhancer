@@ -48,6 +48,19 @@ Item {
             color: Qt.rgba(0.1, 0.2, 0.3, bgColorCfg.alpha)
         }
     }
+    QtObject {
+        id: snapshot
+        property bool available: true
+        property bool expanded: false
+    }
+    Panel.PanelMotion {
+        id: glassMotion
+        localSurface: panel
+        localWindows: snapshot
+        taskList: null
+        colorizer: null
+        showingDesktop: false
+    }
     Panel.PanelMotion {
         id: motion
         taskList: tasks
@@ -57,6 +70,18 @@ Item {
     TestCase {
         name: "PanelMotion"
         when: windowShown
+
+        function test_glassTint() {
+            // 三种本屏窗口状态都要让壁纸透过玻璃，不能继承旧面板的纯色底。
+            compare(glassMotion.targetAlpha, 0.54)
+            snapshot.expanded = true
+            compare(glassMotion.targetAlpha, 0.59)
+            glassMotion.showingDesktop = true
+            compare(glassMotion.targetAlpha, 0.48)
+            snapshot.available = false
+            glassMotion.showingDesktop = false
+            compare(glassMotion.targetAlpha, 0.48)
+        }
 
         function test_focus() {
             const pill = findChild(panel, "taskFocusCapsule")

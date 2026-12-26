@@ -1,2 +1,3 @@
+module org.zlx.desktop.blur
 plugin islandglass
 typeinfo islandglass.qmltypes

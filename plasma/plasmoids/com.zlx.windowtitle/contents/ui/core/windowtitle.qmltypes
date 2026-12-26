@@ -1,6 +1,31 @@
 import QtQuick.tooling 1.2
 Module {
     Component {
+        name: "PanelBackdrop"
+        prototype: "QObject"
+        accessSemantics: "reference"
+        exports: ["core/PanelBackdrop 1.0"]
+        exportMetaObjectRevisions: [256]
+        Property { name: "panel"; type: "QWindow"; isPointer: true; read: "panel"; write: "setPanel"; notify: "panelChanged" }
+        Property { name: "enabled"; type: "bool"; read: "enabled"; write: "setEnabled"; notify: "enabledChanged" }
+        Property { name: "onBattery"; type: "bool"; isReadonly: true; read: "onBattery"; notify: "onBatteryChanged" }
+        Property { name: "source"; type: "QUrl"; isReadonly: true; read: "source"; notify: "sourceChanged" }
+        Property { name: "pointerPosition"; type: "QVariant"; isReadonly: true; read: "pointerPosition"; notify: "pointerPositionChanged" }
+        Signal { name: "panelChanged" }
+        Signal { name: "enabledChanged" }
+        Signal { name: "onBatteryChanged" }
+        Signal { name: "sourceChanged" }
+        Signal { name: "pointerPositionChanged" }
+    }
+    Component {
+        name: "PanelOsd"
+        prototype: "QObject"
+        accessSemantics: "reference"
+        exports: ["core/PanelOsd 1.0"]
+        exportMetaObjectRevisions: [256]
+        Signal { name: "presented"; Parameter { name: "popup"; type: "QObject"; isPointer: true } }
+    }
+    Component {
         name: "WindowTitle"
         prototype: "QObject"
         accessSemantics: "reference"

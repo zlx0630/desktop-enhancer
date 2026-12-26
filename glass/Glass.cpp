@@ -4,7 +4,7 @@
 #include <QQmlExtensionPlugin>
 #include <QWindow>
 
-// 仅为传入的消息窗口设置 KWin 模糊区域，不影响面板和其他应用。
+// 为切换器和消息列表各自的独立窗口设置圆角模糊，不影响面板和其他应用。
 class IslandGlass : public QObject {
     Q_OBJECT
 public:

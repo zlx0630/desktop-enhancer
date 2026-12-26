@@ -1,0 +1,17 @@
+# KWin 的插件 ABI 随桌面升级，必须针对目标机编译。基础面板包不依赖 KWin 开发文件。
+find_package(Qt6 REQUIRED COMPONENTS Widgets)
+find_package(KWin 6.8 REQUIRED)
+set(root "share/kwin/scripts/zlx-optics")
+set(plugin_dir "${root}/contents/plugins/kwin/effects/plugins")
+add_library(zlx_optics MODULE Optics.cpp)
+set_target_properties(zlx_optics PROPERTIES PREFIX "")
+target_link_libraries(zlx_optics PRIVATE KWin::kwin)
+# 热切换时旧插件可能仍映射在 KWin 内，隔离两代着色器的资源路径。
+set(optics_root "/zlx-optics/ime-reference-white")
+qt_add_resources(zlx_optics "imeReferenceWhiteOptics" PREFIX "${optics_root}" FILES lens.vert lens.frag ink.frag)
+target_compile_definitions(zlx_optics PRIVATE ZLX_OPTICS_ROOT=":${optics_root}/")
+install(TARGETS zlx_optics LIBRARY DESTINATION "${plugin_dir}" COMPONENT optics)
+add_library(opticsloader MODULE Loader.cpp)
+target_link_libraries(opticsloader PRIVATE Qt6::Qml Qt6::DBus)
+install(TARGETS opticsloader LIBRARY DESTINATION "${root}/contents/ui/core" COMPONENT optics)
+install(DIRECTORY loader/ DESTINATION "${root}" COMPONENT optics)
