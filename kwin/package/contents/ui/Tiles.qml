@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Window as W
 import org.kde.kwin
+import org.kde.kirigami as Kirigami
 import "core" as Core
 
 QtObject {
@@ -68,6 +69,11 @@ QtObject {
     }
     property Component handle: Component {
         W.Window {
+            id: handleWindow
+            /**
+             * 提示条从中心圆点展开的可见长度，单位为逻辑像素。窗口边界与命中范围保持不变
+             */
+            property real length: 42
             flags: Qt.BypassWindowManagerHint | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
             color: "transparent"
             width: root.activeSeam.vertical ? 4 : 42
@@ -77,10 +83,20 @@ QtObject {
             transientParent: null
             visible: true
             Rectangle {
-                anchors.fill: parent
+                anchors.centerIn: parent
+                width: root.activeSeam.vertical ? 4 : handleWindow.length
+                height: root.activeSeam.vertical ? handleWindow.length : 4
                 radius: 2
                 color: "#e4f5f7f8"
                 border.color: "#43000000"
+            }
+            // 每次命中新分隔线只播放一次，窗口销毁时一并停止。
+            NumberAnimation on length {
+                from: 4
+                to: 42
+                duration: Math.round(Kirigami.Units.shortDuration * 1.3)
+                easing.type: Easing.OutCubic
+                running: duration > 0
             }
         }
     }

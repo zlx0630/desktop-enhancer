@@ -151,10 +151,11 @@ function transitionDuration(frame, icon, edge) {
     const repeated = lastTransition > 0 && now >= lastTransition && now - lastTransition < 400;
     lastTransition = now;
 
-    // 2. 每 100 逻辑像素增加 4 毫秒。连点时也给完整行程留出至少 200 毫秒。
+    // 2. 连点时缩短起步时间并减半距离增量，远端图标也能在 160 毫秒内走完原路径。
     const dx = frame.x + frame.width / 2 - (icon.x + icon.width / 2);
     const distance = Math.hypot(dx, frame.y + frame.height - edge);
-    return animationTime(Math.min(repeated ? 210 : 250, 200 + Math.round(distance * 0.04)));
+    if (repeated) return animationTime(Math.min(160, 140 + Math.round(distance * 0.02)));
+    return animationTime(Math.min(250, 200 + Math.round(distance * 0.04)));
 }
 
 /**

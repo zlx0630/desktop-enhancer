@@ -126,6 +126,10 @@ TestCase {
         verify(!root.hint)
         tryVerify(() => !!root.hint)
         const firstHint = root.hint
+        compare(firstHint.width,4)
+        compare(firstHint.height,42)
+        verify(firstHint.length >= 4 && firstHint.length <= 42)
+        tryCompare(firstHint,"length",42)
         const internal = fakeWindow.createObject(this,{skipSwitcher:true, frameGeometry:Qt.rect(1272,798,4,42)})
         Workspace.stackingOrder = [left,right,internal]
         Workspace.windowAdded(internal)
@@ -150,10 +154,16 @@ TestCase {
         left.frameGeometry = Qt.rect(12,50,2512,761)
         right.frameGeometry = Qt.rect(12,817,2512,761)
         tryCompare(root,"seams",[{x:1268,y:814,vertical:false,start:12,end:2524}])
+        Workspace.cursorPos = Qt.point(600,814)
+        tryVerify(() => !!root.hint)
+        compare(root.hint.width,42)
+        compare(root.hint.height,4)
+        tryCompare(root.hint,"length",42)
         const top = fakeWindow.createObject(this,{frameGeometry:Qt.rect(6,44,2548,1550)})
         Workspace.stackingOrder = [left,right,top]
         Workspace.windowActivated()
         tryCompare(root,"seams",[])
+        verify(!root.hint)
         compare(root.settle.running,false)
         script.destroy()
     }
