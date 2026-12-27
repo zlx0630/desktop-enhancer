@@ -1,0 +1,13 @@
+{
+  "KPackageStructure": "KWin/Script",
+  "KPlugin": {
+    "Id": "desktopdots",
+    "Name": "Desktop Dots",
+    "Name[zh_CN]": "虚拟桌面圆点提示",
+    "Description": "Briefly show the active desktop on the display that changed.",
+    "Description[zh_CN]": "在切换桌面的屏幕上短暂显示当前位置。",
+    "Icon": "preferences-desktop-virtual",
+    "Version": "1.0"
+  },
+  "X-Plasma-API": "declarativescript"
+}

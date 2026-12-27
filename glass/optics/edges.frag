@@ -1,4 +1,4 @@
-// 沿窗口外侧的留白绘制。顶边只取上沿底色，底部仅使用应用图标的代表色。
+// 沿窗口外侧的留白绘制。托盘连接处取两端底色，底部仅使用应用图标的代表色。
 uniform sampler2D rim;
 uniform vec4 box;
 uniform vec4 top;
@@ -21,15 +21,21 @@ vec4 sheet(vec4 paper, float inset, float start, float end) {
 }
 
 void main() {
-    if (top.z > 0.0) {
-        // 1. 两侧用水平切线接回原窗口上沿。窄带的采样中心始终落在这一扇窗口内。
-        float ramp = min(0.49 * box.z, 3.3 * box.w);
-        float rise = smoothstep(0.0, ramp, min(pixel.x, box.z - pixel.x));
-        float alpha = smoothstep(-0.45, 0.55, pixel.y - box.w * (1.0 - rise));
-        vec3 tone = texture(rim, vec2((pixel.x + box.x - top.x) * top.z, 0.5)).rgb;
+    if (top.z < 0.0) {
+        // 连接处自然收腰，两端取各自的实际玻璃颜色，在同一输出色域内平滑过渡。
+        float edge = min(pixel.x, box.z - pixel.x);
+        float inset = min(0.29 * box.z, 1.5 * box.w);
+        float y = 2.0 * pixel.y / box.w - 1.0;
+        float dist = length(vec2(edge / inset, y)) - 1.0;
+        float aa = max(fwidth(dist), 0.001);
+        float alpha = top.y * smoothstep(-0.5 * aa, 0.5 * aa, dist);
+        float u = clamp(pixel.x * -top.z, top.w, top.x - top.w);
+        vec3 bar = texture(rim, vec2(u + top.x, 0.5)).rgb;
+        vec3 popup = texture(rim, vec2(u, 0.5)).rgb;
+        vec3 tone = mix(bar, popup, smoothstep(-1.0, 1.0, y));
         fragColor = vec4(tone * alpha, alpha);
     } else {
-        // 2. 远页比近页短，在同一条底边内先画远页，再合成近页。
+        // 远页比近页短，在同一条底边内先画远页，再合成近页。
         float end = box.w - 1.0;
         float split = floor(end * 0.6 + 0.5);
         // 同一应用的两页也能区分，换窗时仅让页边内收几像素。

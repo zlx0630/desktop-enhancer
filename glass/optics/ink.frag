@@ -25,6 +25,7 @@ uniform float referenceWhite;
 // 按当前合成目标参考白换算的局部亮度分界值，与下方采样颜色的平方同量纲。
 uniform float lumaThreshold;
 uniform bool launcher;
+uniform bool plasmaTooltip;
 uniform bool solidSelections;
 uniform vec3 accent;
 // (earGrow, twitchL, twitchR, earGlow)
@@ -215,6 +216,15 @@ vec4 adapt(vec4 ink, vec2 pixel) {
     // 普通字形最淡的边缘也要同步换色。候选窗单独沿用主题的透明度阈值。
     float alphaCutoff = inputBase > 0.0 ? 0.075 : 0.0;
     if (ink.a <= alphaCutoff || any(lessThan(pixel, vec2(0.0))) || any(greaterThanEqual(pixel, extent))) return ink;
+    // Plasma 复用提示窗。两侧留白都带主题底色时保留原字色，透明任务预览仍按背后画面调光。
+    if (plasmaTooltip) {
+        float inset = min(6.0, extent.x * 0.25);
+        float y = 1.0 - (extent.y * 0.5 - windowBox.y) / windowBox.w;
+        vec2 x = (vec2(inset, extent.x - inset) - windowBox.x) / windowBox.z;
+        float left = textureLod(sampler, vec2(x.x, y), 0.0).a;
+        float right = textureLod(sampler, vec2(x.y, y), 0.0).a;
+        if (min(left, right) >= 0.6) return ink;
+    }
     if ((pixel.x >= icons.x && pixel.x < icons.y) || (pixel.x >= icons.z && pixel.x < icons.w)) return ink;
     for (int i = 0; i < trayCount; ++i) {
         vec4 box = trayIcons[i];
@@ -360,7 +370,7 @@ float smin(float a, float b, float k) {
 }
 
 /**
- * 在 adapt() 早退之外叠加 D 右上猫耳、顶边流光与自动避让文字的微光猫眼。
+ * 在 adapt() 早退之外叠加右上猫耳、顶边流光与首行上边距内的微光猫眼。
  * @param adaptedInk adapt() 处理后的预乘前景颜色
  * @param pixel 相对候选窗模糊玻璃左上角的逻辑坐标（阴影区为负值）
  * @return 叠加 D 装饰后的预乘颜色
@@ -441,39 +451,33 @@ vec4 overlayCandidateFx(vec4 adaptedInk, vec2 pixel) {
         }
     }
 
-    // 3. 右上双耳正下方极简微光猫眼（遇长拼音文字自动避让）。
-    if (imeEars.x > 0.18 && pixel.y >= 4.0 && pixel.y <= 34.0
-        && pixel.x >= extent.x - 70.0 && pixel.x <= extent.x - 22.0) {
-        float eyeY = candidateCenter(15.0);
-        // 在眼区四点探测原生字形亮度，避免覆盖长拼音或提示字。
-        vec4 p1 = textureLod(sampler, vec2((extent.x - 58.0 - windowBox.x) / windowBox.z, 1.0 - (eyeY - windowBox.y) / windowBox.w), 0.0);
-        vec4 p2 = textureLod(sampler, vec2((extent.x - 46.0 - windowBox.x) / windowBox.z, 1.0 - (eyeY - windowBox.y) / windowBox.w), 0.0);
-        vec4 p3 = textureLod(sampler, vec2((extent.x - 34.0 - windowBox.x) / windowBox.z, 1.0 - (eyeY - windowBox.y) / windowBox.w), 0.0);
-        vec4 p4 = textureLod(sampler, vec2((extent.x - 46.0 - windowBox.x) / windowBox.z, 1.0 - (eyeY - 4.0 - windowBox.y) / windowBox.w), 0.0);
-        float textSig = max(max(max(p1.r, max(p1.g, p1.b)), max(p2.r, max(p2.g, p2.b))),
-                            max(max(p3.r, max(p3.g, p3.b)), max(p4.r, max(p4.g, p4.b))));
-        if (textSig <= 0.10) {
-            float rx = 3.1;
-            float ry = max(0.45, 2.35 * imeFx.y);
-            float dEyeL = length((pixel - vec2(extent.x - 53.5, eyeY)) / vec2(rx, ry)) - 1.0;
-            float dEyeR = length((pixel - vec2(extent.x - 38.5, eyeY)) / vec2(rx, ry)) - 1.0;
-            float eyeVis = smoothstep(0.18, 0.72, imeEars.x);
-            float eyeA = (1.0 - smoothstep(-0.22, 0.28, min(dEyeL, dEyeR))) * eyeVis * 0.92;
-            if (eyeA > 0.002) {
-                vec2 bgUv = vec2((extent.x - 46.0) * sampleScale.x, 1.0 - eyeY * sampleScale.y);
-                vec3 under = textureLod(backdrop, bgUv, 0.0).rgb;
-                bool isLight = dot(under * under, vec3(0.2126, 0.7152, 0.0722)) > lumaThreshold;
-                vec3 eyeCol = isLight ? mix(accent, vec3(0.08, 0.12, 0.18), 0.25)
-                                      : mix(accent, vec3(1.0), 0.42);
-                vec4 eyeSrc = vec4(eyeCol * eyeA, eyeA);
-                if (imeFx.y > 0.45) {
-                    float gL = length(pixel - vec2(extent.x - 54.4, eyeY - 0.8));
-                    float gR = length(pixel - vec2(extent.x - 39.4, eyeY - 0.8));
-                    float glintA = (1.0 - smoothstep(0.35, 0.95, min(gL, gR))) * eyeVis * 0.90;
-                    eyeSrc = vec4(vec3(glintA), glintA) + eyeSrc * (1.0 - glintA);
-                }
-                outCol = eyeSrc + outCol * (1.0 - eyeSrc.a);
+    // 3. 流光主题内框留白 5，首行文字上边距 6。双眼固定在这里，长词和整行高亮都不会挤走它们。
+    if (imeEars.x > 0.18 && pixel.y >= 5.0 && pixel.y < 11.0
+        && pixel.x >= extent.x - 58.0 && pixel.x <= extent.x - 34.0) {
+        vec2 center = vec2(extent.x - 46.0, 8.0);
+        vec2 eye = pixel - center;
+        eye.x -= eye.x < 0.0 ? -7.5 : 7.5;
+        float ry = max(0.55, 2.35 * imeFx.y);
+        float distanceToEye = length(eye / vec2(3.1, ry));
+        float visible = smoothstep(0.18, 0.72, imeEars.x);
+        float alpha = (1.0 - smoothstep(0.78, 1.28, distanceToEye)) * visible * 0.92;
+        if (alpha > 0.002) {
+            // 高亮条自带颜色，不能按亮度判断这里是否有文字。两只眼睛共用同一底色。
+            vec2 uv = (center - windowBox.xy) / windowBox.zw;
+            vec3 source = textureLod(sampler, vec2(uv.x, 1.0 - uv.y), 0.0).rgb;
+            vec3 eyeCol = mix(accent, vec3(1.0), 0.70);
+            if (!candidateHighlight(source)) {
+                vec2 bgUv = center * sampleScale;
+                vec3 under = textureLod(backdrop, vec2(bgUv.x, 1.0 - bgUv.y), 0.0).rgb;
+                if (dot(under * under, vec3(0.2126, 0.7152, 0.0722)) > lumaThreshold)
+                    eyeCol = mix(accent, vec3(0.08, 0.12, 0.18), 0.25);
             }
+            vec4 eyeSrc = vec4(eyeCol * alpha, alpha);
+            if (imeFx.y > 0.45) {
+                float glint = (1.0 - smoothstep(0.35, 0.95, length(eye + vec2(0.9, 0.8)))) * visible * 0.90;
+                eyeSrc = vec4(glint) + eyeSrc * (1.0 - glint);
+            }
+            outCol = eyeSrc + outCol * (1.0 - eyeSrc.a);
         }
     }
 

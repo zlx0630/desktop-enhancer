@@ -6,6 +6,8 @@ uniform vec4 ambient;
 uniform vec4 box;
 uniform float refractionWidth;
 uniform float cornerRadius;
+// 输入状态印章的右上圆角。普通玻璃为零，只需要叠加边缘折射。
+uniform float sealRadius;
 uniform float opacity;
 in vec2 pixel;
 out vec4 fragColor;
@@ -15,6 +17,7 @@ void main() {
     vec2 halfBox = box.zw * 0.5;
     vec2 p = pixel - box.xy - halfBox;
     float radius = min(min(halfBox.x, halfBox.y), cornerRadius);
+    if (sealRadius > 0.0 && p.x > 0.0 && p.y < 0.0) radius = sealRadius;
     vec2 q = abs(p) - halfBox + radius;
     vec2 corner = max(q, 0.0);
     float arc = length(corner);
@@ -24,9 +27,11 @@ void main() {
     // 2. smoothstep 最大斜率为 1.5，位移取带宽的 40%，采样深度始终递增，避免边缘翻折。
     float band = min(radius, refractionWidth);
     float edge = band > 0.0 ? 1.0 - smoothstep(0.0, band, distanceToRim) : 0.0;
-    if (edge <= 0.0) discard;
+    if (edge <= 0.0 && sealRadius <= 0.0) discard;
     vec2 normal = sign(p) * corner / max(arc, 0.001);
     vec2 source = pixel - normal * (0.4 * band * edge);
+    // 状态框比原生单行遮罩略高，上下只取遮罩内的模糊色。
+    if (sealRadius > 0.0) source = clamp(source, vec2(4.0), box.zw - 4.0);
 
     // 3. 在玻璃分段和本次重绘范围内各留半个纹素，防止线性过滤带入相邻间隙的颜色。
     vec2 lo = max(box.xy, valid.xy);
@@ -37,6 +42,6 @@ void main() {
     vec3 light = texture(backdrop, vec2(uv.x, 1.0 - uv.y)).rgb;
 
     // 4. 只叠加折射后的背景原色，避免在均匀暗底上画出固定的左上亮边。
-    float a = 0.62 * edge * opacity * smoothstep(0.0, 1.15, distanceToRim);
+    float a = (sealRadius > 0.0 ? 1.0 : 0.62 * edge) * opacity * smoothstep(0.0, 1.15, distanceToRim);
     fragColor = vec4(light * a, a);
 }

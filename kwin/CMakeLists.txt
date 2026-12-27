@@ -1,9 +1,6 @@
 find_package(Qt6 REQUIRED COMPONENTS Core DBus Gui Qml Quick)
 add_library(desktopkwin MODULE qt/Layout.cpp ../power/DesktopPower.cpp)
-add_dependencies(desktopkwin rust_core)
-target_include_directories(desktopkwin PRIVATE "${RUST_TARGET}/cxxbridge")
-target_link_libraries(desktopkwin PRIVATE Qt6::Gui Qt6::Qml Qt6::DBus
-    "${RUST_TARGET}/release/libdesktop_kwin.a" ${CMAKE_DL_LIBS})
+target_link_libraries(desktopkwin PRIVATE Qt6::Gui Qt6::Qml Qt6::DBus kwin_rules)
 set_target_properties(desktopkwin PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/package/contents/ui/core")
 

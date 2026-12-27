@@ -1,6 +1,6 @@
 [Addon]
-Name=Compact Rime Mode Hint
-Name[zh_CN]=雾凇输入状态提示
+Name=Rime Glass Mode Seal
+Name[zh_CN]=雾凇玻璃状态提示
 Type=SharedLibrary
 Category=Module
 Library=@LIBRARY@
@@ -8,3 +8,6 @@ OnDemand=False
 
 [Addon/Dependencies]
 0=core:5.1.22
+
+[Addon/OptionalDependencies]
+0=dbus

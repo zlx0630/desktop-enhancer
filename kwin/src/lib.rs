@@ -52,6 +52,7 @@ mod ffi {
 }
 
 use ffi::{Frame, Options, Rect, Seam};
+mod ime;
 mod power;
 
 /// @return 应用于当前脚本实例的设置。

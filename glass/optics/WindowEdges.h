@@ -19,19 +19,28 @@ class WindowEdges final : public QObject {
 public:
     WindowEdges();
     struct Layout {
-        QPointer<EffectWindow> panel;
         QPointer<EffectWindow> front;
         std::array<QPointer<EffectWindow>, 2> behind;
         // 被关闭的窗口会先清空弱引用，保留原层数才能识别末页消失。
         int depth = 0;
         Rect frame;
-        Rect header;
         Rect bottom;
         bool operator==(const Layout &) const = default;
     };
     // 页边用图标取色，第四个分量是可见度。切换中再次换窗从当前颜色继续。
     using Pages = std::array<QVector4D, 2>;
     using Clock = std::chrono::steady_clock;
+    // 一个输出至多对应一个可见的系统托盘弹窗。坐标使用全局逻辑像素。
+    struct TrayLink {
+        uint surface = 0;
+        qreal from = 0;
+        int to = 0;
+        Clock::time_point started;
+        std::chrono::milliseconds duration{};
+        Rect damage;
+        qreal position(Clock::time_point now) const;
+        static Rect band(int center, const Rect &popup, const QList<Rect> &sections);
+    };
     struct Stack {
         Layout layout;
         Pages from;
@@ -43,9 +52,9 @@ public:
     };
     struct Pass {
         QPointer<EffectWindow> front;
-        QPointer<EffectWindow> panel;
-        Rect header;
         Rect bottom;
+        // 实际需要覆盖的底部区段，完整轮廓仍以 bottom 为准。
+        Rect bottomClip;
         Pages pages;
         float turn = 0;
     };
@@ -53,7 +62,7 @@ public:
     Pass prepare(LogicalOutput *screen, const RenderViewport &view, Region &damage);
     int pageCount() const;
 
-    static QList<Rect> shoulders(const Rect &header, QList<Rect> sections);
+    static Rect pageClip(const Rect &bottom, const Rect &dirty);
 
 private:
     // 各屏仅保留最前的最大化窗口和后两层，桌面静止时不轮询。

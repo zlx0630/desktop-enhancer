@@ -3,7 +3,6 @@
 
 #include <core/renderviewport.h>
 #include <effect/effecthandler.h>
-#include <wayland/surface.h>
 #include <window.h>
 #include <algorithm>
 
@@ -35,9 +34,8 @@ QVector4D pageColor(EffectWindow *window) {
     return QVector4D(tint * 0.72f + QVector3D(0.12, 0.14, 0.16), 1);
 }
 
-// 两条窄带同时覆盖原轮廓和新轮廓，移走窗口后及时露出真实底图。
+// 重绘新旧页边范围，移走窗口后及时露出真实底图。
 void repaint(const WindowEdges::Layout &layout) {
-    if (!layout.header.isEmpty()) effects->addRepaint(layout.header.adjusted(0, 0, 0, 4));
     if (!layout.bottom.isEmpty()) effects->addRepaint(layout.bottom.adjusted(0, -1, 0, 0));
 }
 }
@@ -60,6 +58,41 @@ float WindowEdges::Stack::progress(Clock::time_point now) const {
 WindowEdges::Pages WindowEdges::Stack::colors(float f) const {
     if (f >= 1) return to;
     return {from[0] + (to[0] - from[0]) * f, from[1] + (to[1] - from[1]) * f};
+}
+
+/**
+ * @param now 当前帧时间，连续操作时也用它确定下一次移动的起点
+ * @return 与面板短线相同的三次减速曲线上的横坐标
+ */
+qreal WindowEdges::TrayLink::position(Clock::time_point now) const {
+    if (!duration.count() || now >= started + duration) return to;
+    const auto rest = 1.0 - std::chrono::duration<double, std::milli>(now - started).count() / duration.count();
+    return to + (from - to) * rest * rest * rest;
+}
+
+/**
+ * @param center 活动图标中心
+ * @param popup 当前弹窗玻璃的实际外框，含展开动画的位移
+ * @param sections 同一屏的玻璃段
+ * @return 仅覆盖上下玻璃之间的接缝，两端圆角空间不足时缩短或跳过
+ */
+Rect WindowEdges::TrayLink::band(int center, const Rect &popup, const QList<Rect> &sections) {
+    for (const auto &section : sections) {
+        // 1. 只允许在同一横坐标相接，避免将侧栏、已移开的浮窗或下层应用串到面板上。
+        if (center < section.left() || center >= section.right()) continue;
+        const int gap = popup.top() - section.bottom();
+        if (gap < 1 || gap > 28) return {};
+        // 2. 首尾图标中心紧贴圆角切点。允许连接处向内收最多半个标记，避免首项完全断开。
+        const int margin = qRound(section.height() / 3.0);
+        const int left = std::max(section.left() + margin, popup.left() + 10);
+        const int right = std::min(section.right() - margin, popup.right() - 10);
+        if (right - left < 32) return {};
+        const int x = std::clamp(center, left + 16, right - 16);
+        if (std::abs(center - x) > 9) return {};
+        const int half = std::min({28, x - left, right - x});
+        return Rect(x - half, section.bottom(), 2 * half, gap);
+    }
+    return {};
 }
 
 WindowEdges::WindowEdges() {
@@ -86,11 +119,11 @@ WindowEdges::WindowEdges() {
 }
 
 /**
- * @param window 新建或当前已有的窗口，仅跟踪普通应用和面板
+ * @param window 新建或当前已有的窗口，仅跟踪普通应用
  */
 void WindowEdges::observe(EffectWindow *window) {
-    if (window->isDeleted() || (!window->isNormalWindow() && !window->isDock())) return;
-    // 1. 普通浮窗拖动不改变叠页，最大化或顶栏位置变化才重新布局。
+    if (window->isDeleted() || !window->isNormalWindow()) return;
+    // 1. 普通浮窗拖动不改变叠页，最大化窗口的位置变化才重新布局。
     const auto schedule = [this] { if (!settle.isActive()) settle.start(); };
     connect(window, &EffectWindow::windowMaximizedStateChanged, this, schedule);
     connect(window, &EffectWindow::windowFullScreenChanged, this, schedule);
@@ -98,22 +131,14 @@ void WindowEdges::observe(EffectWindow *window) {
     connect(window, &EffectWindow::windowHiddenChanged, this, schedule);
     connect(window, &EffectWindow::minimizedChanged, this, schedule);
     connect(window, &EffectWindow::windowFrameGeometryChanged, this, [window, schedule] {
-        if (window->isDock() || (window->window() && window->window()->maximizeMode() == MaximizeFull)) schedule();
+        if (window->window() && window->window()->maximizeMode() == MaximizeFull) schedule();
     });
-    // 2. 消息岛只改变面板遮罩，窗口本身不动。遮罩变化时补画顶部取色行。
-    if (window->isDock() && window->surface()) {
-        connect(window->surface(), &SurfaceInterface::blurChanged, this, [this, panel = QPointer(window)] {
-            if (!panel || panel->isDeleted()) return;
-            const auto it = stacks.constFind(panel->screen());
-            if (it != stacks.cend() && it->layout.panel == panel && !it->layout.header.isEmpty())
-                effects->addRepaint(it->layout.header.adjusted(0, 0, 0, 4));
-        });
-    }
+    // 2. 新窗口进入堆叠后更新本屏页边。
     schedule();
 }
 
 /**
- * 每屏只处理最前的普通最大化窗口。面板和底边都必须有足够的预留空间。
+ * 每屏只处理最前的普通最大化窗口。只在底边留白足够时绘制。
  */
 void WindowEdges::refresh() {
     // 1. 从前向后取三层。同屏全屏窗口截断其后的整组，普通浮窗保留原生遮挡。
@@ -128,12 +153,6 @@ void WindowEdges::refresh() {
         if (slot == next.end()) continue;
         const auto screen = w->screen()->geometry();
         const auto rect = w->frameGeometry().rounded();
-        if (w->isDock() && w->windowClass().startsWith(QLatin1String("plasmashell "))
-            && rect.top() == screen.top() && rect.height() >= 28 && rect.height() <= 76
-            && rect.width() >= screen.width() - 24) {
-            slot->panel = w;
-            continue;
-        }
         if (!w->isNormalWindow() || w->isMinimized() || !w->window()) continue;
         if (w->isFullScreen()) {
             if (!slot->front) next.erase(slot);
@@ -149,18 +168,10 @@ void WindowEdges::refresh() {
         }
     }
 
-    // 2. 在顶栏各段之间借用透明区，底边至多用八像素。绝不修改应用或面板的几何。
+    // 2. 只使用底边已有的留白，窗口和顶栏的几何保持不变。
     for (auto it = next.begin(); it != next.end(); ++it) {
         if (!it->front) continue;
         const auto frame = it->frame;
-        if (it->panel) {
-            const auto panel = it->panel->frameGeometry().rounded();
-            const int gap = frame.top() - panel.bottom();
-            if (gap >= 0 && gap <= 10) {
-                const int rise = std::clamp(panel.height() / 3, 9, 15);
-                it->header = Rect(frame.x(), frame.top() - rise, frame.width(), rise);
-            }
-        }
         const int space = it.key()->geometry().bottom() - frame.bottom();
         if (space >= 4 && space <= 8 && it->behind[0])
             it->bottom = Rect(frame.x(), frame.bottom(), frame.width(), space);
@@ -188,7 +199,7 @@ void WindowEdges::refresh() {
 }
 
 /**
- * 顶栏只多绘制窗口上沿的取色行，页边只借一行触发原窗口绘制。
+ * 页边只借一行触发原窗口绘制。
  * 进入合成时使用设备坐标，几何和局部重绘请求保留逻辑坐标。
  * @param screen 本次合成的输出
  * @param view 当前屏幕视口
@@ -203,29 +214,37 @@ WindowEdges::Pass WindowEdges::prepare(LogicalOutput *screen, const RenderViewpo
     const auto *front = layout.front.data();
     if (!front || front->isDeleted() || front->isFullScreen() || !front->isVisible()
         || front->isHiddenByShowDesktop() || front->frameGeometry().rounded() != layout.frame) return result;
-    // 1. 仅当本帧碰到相应边缘才补全窄带，避免普通应用内容刷新时增加额外绘制。
-    const auto include = [&view, &damage](const Rect &rect) {
-        if (damage == Region::infinite()) return true;
-        const auto area = view.mapToDeviceCoordinatesAligned(rect);
-        if (!damage.intersects(area)) return false;
-        damage += area;
-        return true;
-    };
+    // 1. 仅在前台窗口下方有页边时处理损伤。
+    if (layout.bottom.isEmpty()) return result;
     result.front = layout.front;
-    if (!layout.header.isEmpty() && layout.panel && include(layout.header.adjusted(0, 0, 0, 4))) {
-        result.panel = layout.panel;
-        result.header = layout.header;
+    // 2. 单独刷新应用最后一行不影响页边。底边受损时只补画相交区间和正上方的一行。
+    const Rect area = view.mapToDeviceCoordinatesAligned(layout.bottom);
+    if (damage == Region::infinite() || damage.contains(area)) {
+        result.bottomClip = layout.bottom;
+    } else if (damage.intersects(area)) {
+        result.bottomClip = pageClip(layout.bottom, view.mapFromDeviceCoordinatesAligned((damage & area).boundingRect()));
     }
-    // 2. 页边过渡只续约底部窄带，最后一帧完成后无需计时器。
-    if (!layout.bottom.isEmpty() && include(layout.bottom.adjusted(0, -1, 0, 0))) {
-        result.bottom = layout.bottom;
-        const auto now = Clock::now();
-        const float t = it->progress(now);
-        result.pages = it->colors(t);
-        result.turn = 4 * t * (1 - t);
-        if (now - it->started < it->duration) effects->addRepaint(layout.bottom.adjusted(0, -1, 0, 0));
-    }
+    if (result.bottomClip.isEmpty()) return result;
+    if (damage != Region::infinite())
+        damage += view.mapToDeviceCoordinatesAligned(result.bottomClip.adjusted(0, -1, 0, 0));
+    result.bottom = layout.bottom;
+    // 3. 换窗时两层都在移动，继续请求完整底边，落定后停止。
+    const auto now = Clock::now();
+    const float t = it->progress(now);
+    result.pages = it->colors(t);
+    result.turn = 4 * t * (1 - t);
+    if (now - it->started < it->duration) effects->addRepaint(layout.bottom.adjusted(0, -1, 0, 0));
     return result;
+}
+
+/**
+ * @param bottom 完整页边的逻辑坐标
+ * @param dirty 本帧与页边相交的损伤范围
+ * @return 被触及的横向区间，保留两页完整高度，未相交时返回空
+ */
+Rect WindowEdges::pageClip(const Rect &bottom, const Rect &dirty) {
+    const auto hit = bottom & dirty;
+    return hit.isEmpty() ? Rect() : Rect(hit.left(), bottom.top(), hit.width(), bottom.height());
 }
 
 /** @return 当前所有输出的可见页边总层数 */
@@ -234,28 +253,5 @@ int WindowEdges::pageCount() const {
     for (const auto &stack : stacks)
         if (!stack.layout.bottom.isEmpty()) count += stack.layout.depth;
     return count;
-}
-
-/**
- * 同一对玻璃段的间隙只有足够容纳两段缓坡才延展，空间收窄时高度一并归零。
- * @param header 应用上方可用的逻辑坐标范围
- * @param sections 当前帧面板给出的各段玻璃位置，顺序不限
- * @return 两段玻璃之间足够宽的空隙，无有效空隙时为空
- */
-QList<Rect> WindowEdges::shoulders(const Rect &header, QList<Rect> sections) {
-    QList<Rect> result;
-    if (header.isEmpty() || sections.size() < 2) return result;
-    std::sort(sections.begin(), sections.end(), [](auto &a, auto &b) { return a.left() < b.left(); });
-    int left = header.left() + 20;
-    for (const auto &part : std::as_const(sections)) {
-        const int right = std::min(part.left() - 4, header.right() - 20);
-        const int width = right - left;
-        if (width > 42 && left > header.left() + 20) {
-            const int h = std::min(header.height(), (width - 38) / 5);
-            result.append(Rect(left, header.bottom() - h, width, h));
-        }
-        left = std::max(left, part.right() + 4);
-    }
-    return result;
 }
 }

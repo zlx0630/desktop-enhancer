@@ -18,6 +18,14 @@ add_custom_target(rust_core ALL
     VERBATIM)
 add_test(NAME rust-rules COMMAND "${CARGO}" test --locked --workspace --target-dir "${RUST_TARGET}"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+# 两个 KWin 插件复用静态库。只保留各自调用的规则，避免热切换时解析到其他版本的 Rust 符号。
+add_library(kwin_rules INTERFACE)
+add_dependencies(kwin_rules rust_core)
+target_include_directories(kwin_rules INTERFACE "${RUST_TARGET}/cxxbridge")
+target_link_libraries(kwin_rules INTERFACE "${RUST_TARGET}/release/libdesktop_kwin.a" ${CMAKE_DL_LIBS})
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_options(kwin_rules INTERFACE "LINKER:--exclude-libs,libdesktop_kwin.a" "LINKER:--gc-sections")
+endif()
 # Plasma 和 KWin 使用独立的 QML 引擎。材质和着色器从同一安装目录读取。
 set(GLASS_DIR "${CMAKE_BINARY_DIR}/desktop-enhancer/glass")
 configure_file(glass/LiquidGlass.qml "${GLASS_DIR}/LiquidGlass.qml" COPYONLY)
@@ -53,6 +61,7 @@ add_subdirectory(settings)
 install(PROGRAMS "${RUST_BIN}/plasma-window-gaps" "${RUST_BIN}/desktop-enhancer" DESTINATION bin)
 install(FILES gaps/plasma-window-gaps.service DESTINATION share/desktop-enhancer)
 install(DIRECTORY effects/ DESTINATION share/kwin/effects)
+install(DIRECTORY extras/desktopdots DESTINATION share/kwin/scripts COMPONENT desktopdots)
 # 1. 安装目录与 KWin 读取的布局标识保持一致。
 set(SWITCHER_SOURCE "tabbox/zlx_liquid_preview")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SWITCHER_SOURCE}/metadata.json")
