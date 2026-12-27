@@ -12,6 +12,10 @@ Item {
     property point floatingTranslucentItemOffset: Qt.point(8, 8)
     property real topShadowMargin: 5
     property real bottomShadowMargin: 6
+    QtObject {
+        id: iconApi
+        function publishTrayIcons(boxes) {}
+    }
     Rectangle {
         id: wallpaper
         anchors.fill: parent
@@ -50,22 +54,52 @@ Item {
                     property var applet: ({plasmoid: {pluginName: "com.zlx.windowtitle"}})
                     implicitWidth: 140
                     implicitHeight: 28
-                    Text { id: titleText; x: 40; text: "CatCursor"; font.pixelSize: 15; font.styleName: "Regular" }
+                    Text {
+                        id: titleText
+                        x: 40
+                        text: "CatCursor"
+                        font.pixelSize: 15
+                        font.styleName: "Regular"
+                        renderType: Text.QtRendering
+                    }
                 }
                 Gap { id: leftGap }
                 Item {
                     id: clock
-                    property var applet: ({plasmoid: {pluginName: "org.kde.plasma.digitalclock"}})
+                    property var applet: ({plasmoid: {
+                        pluginName: "org.kde.plasma.digitalclock",
+                        configuration: {dateFormat: "custom", customDateFormat: "ddd"}
+                    }})
                     Layout.topMargin: 9
                     implicitWidth: 112
                     implicitHeight: 24
-                    Text {
-                        id: timeText
-                        text: "15:15"
-                        color: "red"
-                        height: clock.height
-                        fontSizeMode: Text.VerticalFit
-                        font.pixelSize: clock.height + 5
+                    // 与 Plasma 的单行布局一致，日期独立于时间和时区的网格。
+                    Item {
+                        id: compactClock
+                        objectName: "digital-clock-compactrepresentation"
+                        anchors.fill: parent
+                        Item {
+                            anchors.fill: parent
+                            Text {
+                                id: weekday
+                                text: "周日"
+                                height: clock.height
+                                fontSizeMode: Text.VerticalFit
+                                font.pixelSize: clock.height + 5
+                            }
+                            Grid {
+                                x: 32
+                                Text {
+                                    id: timeText
+                                    text: "15:15"
+                                    color: "red"
+                                    width: 80
+                                    height: clock.height
+                                    fontSizeMode: Text.VerticalFit
+                                    font.pixelSize: clock.height + 5
+                                }
+                            }
+                        }
                     }
                     MouseArea { id: calendar; anchors.fill: parent; hoverEnabled: true }
                 }
@@ -73,6 +107,7 @@ Item {
                     id: dock
                     property QtObject applet: QtObject {
                         property var plasmoid: ({pluginName: "org.kde.plasma.icontasks"})
+                        property QtObject taskList: QtObject { property int rows: 1 }
                         // 本屏可见的任务数量，包含固定的启动图标
                         property QtObject tasksModel: QtObject { property int count: 1 }
                     }
@@ -164,12 +199,17 @@ Item {
          * 标题和时钟匹配 Medium 字形，保留原有字号绑定和托盘文字，退出玻璃模式时解除接管。
          */
         function test_panelFont() {
-            if (!glass.hasMiSans) skip("未安装 MiSans")
             tryCompare(glass, "ready", true)
             for (const label of [titleText, timeText]) {
-                compare(label.fontInfo.family, "MiSans")
-                compare(label.fontInfo.styleName, "Medium")
-                compare(label.fontInfo.weight, Font.Medium)
+                compare(label.font.family, Qt.application.font.family)
+                compare(label.font.styleName, "Medium")
+                compare(label.font.weight, Font.Medium)
+                // 在桌面确实配置了 Medium 字形时，额外核对 Qt 最终使用的字体，防止静默回退
+                if (Qt.application.font.styleName === "Medium") {
+                    compare(label.fontInfo.family, Qt.application.font.family)
+                    compare(label.fontInfo.styleName, "Medium")
+                    compare(label.fontInfo.weight, Font.Medium)
+                }
                 compare(label.renderType, Text.NativeRendering)
             }
             compare(titleText.font.pixelSize, 15)
@@ -190,6 +230,107 @@ Item {
                 glass.enabled = true
             }
             tryCompare(timeText, "renderType", Text.NativeRendering)
+        }
+
+        /**
+         * 跳秒、切换面板高度和退出玻璃模式时，校验时间层次、原生宽度和回退字色。
+         */
+        function test_clockDigits() {
+            tryCompare(glass, "ready", true)
+            const previousInset = glass.inset
+            const originalWidth = timeText.width
+            const originalName = compactClock.objectName
+            try {
+                // 1. 时分与秒数共用原计时，切换数字时基线和任务位置保持不动。
+                glass.inset = 2
+                compare(weekday.font.pixelSize, 15)
+                verify(weekday.color.a > 0.8 && weekday.color.a < 1)
+                const digits = findChild(timeText, "panelClockDigits")
+                verify(digits)
+                verify(!digits.visible)
+                timeText.text = "14:38:35"
+                tryCompare(digits, "visible", true)
+                compare(timeText.color.a, 0)
+                const minutes = digits.children[0]
+                const seconds = digits.children[1]
+                compare(minutes.text, "14:38")
+                compare(seconds.text, ":35")
+                compare(minutes.font.pixelSize, 18)
+                compare(seconds.font.pixelSize, 14)
+                verify(seconds.color.a >= 0.75 && seconds.color.a < 1)
+                const start = digits.x
+                const taskStart = dock.x
+                timeText.text = "14:38:59"
+                tryCompare(seconds, "text", ":59")
+                compare(digits.x, start)
+                compare(dock.x, taskStart)
+                compare(minutes.y + minutes.baselineOffset, seconds.y + seconds.baselineOffset)
+                // 2. 小屏保留字号层次。格式未知、空间不足或停用时恢复原生排版。
+                glass.inset = 1
+                compare(weekday.font.pixelSize, 14)
+                compare(minutes.font.pixelSize, 16)
+                compare(seconds.font.pixelSize, 13)
+                timeText.text = "2:38:59 PM"
+                tryCompare(digits, "visible", false)
+                compare(timeText.color.a, 1)
+                timeText.text = "14:39:00"
+                tryCompare(digits, "visible", true)
+                timeText.width = 20
+                tryCompare(digits, "visible", false)
+                compare(timeText.color.a, 1)
+                timeText.width = originalWidth
+                tryCompare(digits, "visible", true)
+                compactClock.objectName = "unknown"
+                tryCompare(digits, "visible", false)
+                compare(timeText.color.a, 1)
+                compare(weekday.font.pixelSize, 17)
+                compactClock.objectName = originalName
+                tryCompare(digits, "visible", true)
+                glass.enabled = false
+                tryCompare(timeText, "color", Qt.color("red"))
+                compare(weekday.font.pixelSize, clock.height + 5)
+            } finally {
+                compactClock.objectName = originalName
+                timeText.text = "15:15"
+                timeText.width = originalWidth
+                glass.inset = previousInset
+                glass.enabled = true
+            }
+        }
+
+        /**
+         * 两种顶栏高度都只让运行标记参与玻璃变色。
+         */
+        function test_taskInkLane() {
+            // 1. 图标仍受保护，只有靠下的运行标记交给玻璃自适应字色。
+            const plate = glass.surface
+            const original = glass.backdrop
+            const height = screen.height
+            try {
+                glass.backdrop = iconApi
+                for (const size of [40, 34]) {
+                    screen.height = size
+                    glass.inset = size === 40 ? 2 : 1
+                    tryCompare(plate, "markerTop", size === 40 ? 32 : 27)
+                    compare(glass.protectedIcons.length, glass.trayIcons.length + 4)
+                    compare(glass.protectedIcons[0], Math.floor(plate.tasks.x))
+                    compare(glass.protectedIcons[3], plate.markerTop)
+                    compare(glass.iconAreas.z, glass.iconAreas.w)
+                }
+                // 2. 多排任务或无矩形接口时，保留整组图标原色。
+                dock.applet.taskList.rows = 2
+                compare(plate.markerTop, -1)
+                compare(glass.protectedIcons.length, glass.trayIcons.length)
+                verify(glass.iconAreas.w > glass.iconAreas.z)
+                dock.applet.taskList.rows = 1
+                glass.backdrop = null
+                verify(glass.iconAreas.w > glass.iconAreas.z)
+            } finally {
+                dock.applet.taskList.rows = 1
+                glass.backdrop = original
+                screen.height = height
+                glass.inset = 2
+            }
         }
 
         /**
@@ -251,7 +392,9 @@ Item {
             for (let i = 0; i < sections.length; ++i) {
                 const box = sections[i]
                 const center = px(box.x + box.width / 2)
-                verify(shot.red(center, px(28)) < 185)
+                // 从文字下方取样，避免把不同字体在中线处的笔画误判为玻璃底色
+                const sampleY = px(box.bottom - 5)
+                verify(shot.red(center, sampleY) < 185)
                 // 在纯色壁纸上，柔光应连续过渡，外沿与内侧不能再出现一亮一暗的线。
                 for (const edge of [box.y, box.bottom - 1]) {
                     const inside = edge === box.y ? edge + 1 : edge - 1
@@ -260,7 +403,7 @@ Item {
                 if (i === 0) continue
                 const left = sections[i - 1].right
                 verify(box.x - left >= 3)
-                verify(shot.red(px((left + box.x) / 2), px(28)) > 245)
+                verify(shot.red(px((left + box.x) / 2), sampleY) > 245)
             }
             compare(sections[1], plate.clock)
             compare(sections[2], plate.tasks)
@@ -352,6 +495,32 @@ Item {
             message.progress = 0
             tryCompare(clock, "opacity", 1)
             compare(plate.sections[1], origin)
+        }
+
+        function test_panelPointerWithoutPowerService() {
+            // 1. 电源服务不可用时，启用顶栏即可从本屏窗口收到悬停位置。
+            const probe = createTemporaryObject(pointerSource, screen)
+            verify(probe)
+            glass.backdrop = probe
+            try {
+                mouseMove(calendar, 32, 10)
+                const lens = findChild(glass.surface, "panelGlassLens")
+                tryVerify(() => !!probe.pointerPosition)
+                tryCompare(lens, "opacity", 1)
+                compare(lens.parent.x, glass.surface.clock.x)
+
+                // 2. 停用后清空旧位置，移动指针也不会重新订阅。
+                probe.enabled = false
+                mouseMove(screen, 1, 1)
+                verify(!probe.pointerPosition)
+            } finally {
+                glass.backdrop = null
+            }
+        }
+
+        Component {
+            id: pointerSource
+            Core.PanelBackdrop { panel: screen.Window.window; enabled: true }
         }
 
         function test_sharedHover() {

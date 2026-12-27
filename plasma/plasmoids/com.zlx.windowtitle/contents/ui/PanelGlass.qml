@@ -15,7 +15,7 @@ Item {
     required property int inset
     required property real alpha
     /**
-     * 由本屏的标题组件提供壁纸和电源状态。没有可用纹理时保留 KWin 模糊和渐变底色
+     * 由本屏的标题组件提供壁纸和指针位置。没有可用纹理时保留 KWin 模糊和渐变底色
      */
     property QtObject backdrop: null
     Image {
@@ -24,7 +24,7 @@ Item {
         visible: false
         cache: false
         asynchronous: true
-        source: glass.ready && !Ambient.Optics.registered && !glass.backdrop?.onBattery ? (glass.backdrop?.source ?? "") : ""
+        source: glass.ready && !Ambient.Optics.registered ? (glass.backdrop?.source ?? "") : ""
     }
     /**
      * 与标题换窗共用系统速度，单位为毫秒。关闭动画时立即使用最终布局
@@ -33,10 +33,12 @@ Item {
     onTransitionDurationChanged: if (transitionDuration <= 0) titleSlide.complete()
     readonly property Item host: grid?.parent?.parent ?? null
     readonly property Item surface: plate
-    // 标题只保留实际图标槽的宽度。任务栏内的应用标志不跟随字色翻转。
+    // 标题只保留实际图标槽的宽度。没有矩形保护接口时任务栏继续整段保护。
     property real titleIconWidth: 0
+    // 单排任务在图标下方预留一行会随背景变色的状态标记
+    readonly property bool separateMarks: plate.markerTop > 0 && !!backdrop?.publishTrayIcons
     readonly property vector4d iconAreas: Qt.vector4d(plate.titleBox.x + 7,
-        plate.titleBox.x + 7 + titleIconWidth, plate.tasks.x, plate.tasks.right)
+        plate.titleBox.x + 7 + titleIconWidth, plate.tasks.x, separateMarks ? plate.tasks.x : plate.tasks.right)
     // 只取顶栏可见网格，折叠菜单属于独立窗口。不同 Plasma 版本可能在容器内再包一层托盘。
     readonly property GridView trayGrid: {
         const tray = plate.cells["org.kde.plasma.systemtray"]
@@ -66,11 +68,17 @@ Item {
         }
         return boxes
     }
+    // 图标和角标仍保持原色。只按任务组几何发布一次，焦点滑动和单个图标缩放不发消息。
+    readonly property list<int> protectedIcons: {
+        if (!separateMarks) return trayIcons
+        const left = Math.floor(plate.tasks.x)
+        return [left, 0, Math.ceil(plate.tasks.right) - left, plate.markerTop, ...trayIcons]
+    }
     // 仅布局、输出或合成器可用性变化时合并发布。没有定时轮询。
     readonly property bool publishable: ready && Ambient.Optics.registered && !!backdrop?.publishIcons
     onPublishableChanged: if (publishable) publishIcons.restart()
     onIconAreasChanged: if (publishable) publishIcons.restart()
-    onTrayIconsChanged: if (publishable) publishIcons.restart()
+    onProtectedIconsChanged: if (publishable) publishIcons.restart()
     readonly property string panelOutput: Screen.name
     onPanelOutputChanged: if (publishable) publishIcons.restart()
     Timer {
@@ -78,16 +86,15 @@ Item {
         interval: 0
         onTriggered: {
             if (!glass.publishable) return
+            // 先建立图标的矩形保护，再放开任务组下沿的反色区域。
+            glass.backdrop.publishTrayIcons?.(glass.protectedIcons)
             glass.backdrop.publishIcons(glass.iconAreas)
-            glass.backdrop.publishTrayIcons?.(glass.trayIcons)
         }
     }
     readonly property var frames: panel?.children.filter(child =>
         String(child.imagePath ?? "").endsWith("widgets/panel-background")) ?? []
     readonly property bool ready: enabled && !!host && !!panel && frames.length > 0
         && panel.hasOwnProperty("panelMask") && panel.hasOwnProperty("floatingTranslucentItemOffset")
-    // 未安装 MiSans 的桌面保留组件原有字体和渲染方式。
-    readonly property bool hasMiSans: Qt.fontFamilies().includes("MiSans")
     // 标题和玻璃由同一个小组件创建，等标题完成主题初始化后再绑定字形与前景色。
     property bool titleReady: false
     Component.onCompleted: Qt.callLater(() => glass.titleReady = true)
@@ -248,13 +255,13 @@ Item {
                     id: inkItem
                     required property var modelData
                     // 只接管标题与时钟的字形，不覆盖标题的字号和时钟的自动适配。
-                    readonly property Text panelText: glass.hasMiSans && modelData instanceof Text
+                    readonly property Text panelText: modelData instanceof Text
                         && (cell.plugin === "com.zlx.windowtitle" || cell.plugin === "org.kde.plasma.digitalclock")
                         ? modelData : null
                     property Binding family: Binding {
                         target: inkItem.panelText
                         property: "font.family"
-                        value: "MiSans"
+                        value: Qt.application.font.family
                         when: !!target
                     }
                     property Binding weight: Binding {
@@ -270,11 +277,21 @@ Item {
                         value: "Medium"
                         when: !!target
                     }
-                    // MiSans 行高较小。沿用两种面板原先的时钟字号上限，空间不足时仍由 Plasma 缩小。
+                    // 仅缩小单行时钟中的星期，日期、时区和隐藏的测量标签继续沿用原有字号。
+                    readonly property bool weekday: cell.plugin === "org.kde.plasma.digitalclock"
+                        && panelText?.parent?.parent?.objectName === "digital-clock-compactrepresentation"
+                        && panelText.fontSizeMode === Text.VerticalFit
+                        && cell.modelData.applet.plasmoid.configuration?.dateFormat === "custom"
+                        && /^dddd?$/.test(cell.modelData.applet.plasmoid.configuration.customDateFormat)
+                    // 原生标签保留时间、宽度和无障碍内容。仅在分级文字完整可见时隐藏原字形。
+                    readonly property bool split: !!panelText && panelText === digits.source && digits.visible
                     property Binding clockSize: Binding {
                         target: inkItem.panelText
                         property: "font.pixelSize"
-                        value: glass.inset === 2 ? 19 : 17
+                        value: {
+                            if (inkItem.weekday) return glass.inset === 2 ? 15 : 14
+                            return glass.inset === 2 ? 19 : 17
+                        }
                         when: !!target && cell.plugin === "org.kde.plasma.digitalclock" && target.fontSizeMode === Text.VerticalFit
                     }
                     property Binding rendering: Binding {
@@ -286,14 +303,17 @@ Item {
                     property Binding foreground: Binding {
                         target: inkItem.modelData instanceof Text ? inkItem.modelData : (inkItem.modelData?.Kirigami.Theme ?? null)
                         property: inkItem.modelData instanceof Text ? "color" : "textColor"
-                        value: cell.foreground
+                        value: {
+                            if (inkItem.split) return "transparent"
+                            return inkItem.weekday ? Qt.alpha(cell.foreground, 0.85) : cell.foreground
+                        }
                         when: !!target
                     }
                     // 自适应字色已经区分明暗，去掉一像素底影以免深字出现重影。回退到固定浅字时恢复底影。
                     property Binding shadow: Binding {
                         target: inkItem.modelData instanceof Text ? inkItem.modelData : null
                         property: "style"
-                        value: Ambient.Optics.registered ? Text.Normal : Text.Raised
+                        value: Ambient.Optics.registered || inkItem.split ? Text.Normal : Text.Raised
                         when: !!target
                     }
                     property Binding shadowColor: Binding {
@@ -333,6 +353,44 @@ Item {
     // 时钟胶囊只创建一次，跟随布局移动，不改动时钟自身的事件处理。
     readonly property Item clockItem: grid?.children.find(
         child => child.applet?.plasmoid?.pluginName === "org.kde.plasma.digitalclock") ?? null
+    // 沿用原生时钟的时区、计时、手势和预留宽度。时间变化只更新字形，不重排任务图标。
+    Row {
+        id: digits
+        objectName: "panelClockDigits"
+        // 单行时钟把时间放在网格首位。只在组件树变动时定位，避免每秒遍历整个面板。
+        readonly property Text source: {
+            if (!glass.ready) return null
+            return glass.labels(glass.clockItem).find(label =>
+                label instanceof Text && label.parent instanceof Grid && label.parent.children[0] === label
+                && label.parent.parent?.parent?.objectName === "digital-clock-compactrepresentation") ?? null
+        }
+        parent: source
+        anchors.centerIn: parent
+        enabled: false
+        // 不拆分包含上下午、非标准分隔符或本地化数字的时间，窄面板上直接交还原生绘制。
+        visible: source?.fontSizeMode === Text.VerticalFit && /^\d{1,2}:\d{2}:\d{2}$/.test(source.text)
+            && implicitWidth <= source.width && implicitHeight <= source.height
+        Material.GlassText {
+            id: minutes
+            text: digits.source?.text.slice(0, -3) ?? ""
+            font.pixelSize: glass.inset === 2 ? 18 : 16
+            font.features: ({ "tnum": 1 })
+            color: "white"
+            style: Ambient.Optics.registered ? Text.Normal : Text.Raised
+            styleColor: "#90091626"
+            Accessible.ignored: true
+        }
+        Material.GlassText {
+            anchors.baseline: minutes.baseline
+            text: digits.source?.text.slice(-3) ?? ""
+            font.pixelSize: glass.inset === 2 ? 14 : 13
+            font.features: minutes.font.features
+            color: Qt.alpha("white", 0.8)
+            style: minutes.style
+            styleColor: minutes.styleColor
+            Accessible.ignored: true
+        }
+    }
     /**
      * 消息和音量提示都是网格外的浮层。只跟随本屏实际展开的一个，消息优先
      */
@@ -415,6 +473,9 @@ Item {
         readonly property bool tasksEmpty: taskCell?.applet?.tasksModel?.count === 0
         // 遮罩、材质和图标保护区共用同一矩形，空任务栏不再额外增加左右各 5 像素
         readonly property rect tasks: box(tasksEmpty ? null : taskCell, 5)
+        // 标记高 3 像素，距玻璃底边 2 像素。多排和过窄的面板保留 Plasma 原生状态。
+        readonly property int markerTop: tasks.width > 0 && tasks.height >= 28
+            && (taskCell?.applet?.taskList?.rows ?? 1) === 1 ? Math.round(tasks.bottom) - 5 : -1
         // 歌词只在实际播放时出现
         readonly property rect lyrics: box(cells["com.zlx.lxpanellyrics"] ?? null, 7)
         // 托盘自身已包含折叠箭头。仅合并相邻的显示桌面按钮，兼容反向布局与单独移除组件
@@ -487,12 +548,13 @@ Item {
                 density: glass.alpha + (glass.overlay && clockSection ? 0.13 : 0)
                 curveOpacity: refracting ? density * 0.53 : 0
                 // 未读只改变时钟这一段的染色，时钟数字、预览和角标都保留原入口
-                tint: clockSection && !glass.overlay && glass.status?.unread > 0 ? "#8a146049" : "transparent"
+                tint: clockSection && !glass.overlay && glass.status?.unread > 0
+                    ? Qt.alpha(selectionColor(1, Kirigami.Theme.highlightColor), 0.54) : "transparent"
                 Behavior on tint {
                     enabled: glass.transitionDuration > 0
                     ColorAnimation { duration: glass.transitionDuration }
                 }
-                texture: strip.status === Image.Ready && !glass.backdrop?.onBattery ? strip : null
+                texture: strip.status === Image.Ready ? strip : null
             }
         }
         PanelLens {
@@ -500,7 +562,7 @@ Item {
             area: glass.panel
             // 优先观察本屏窗口的移动事件，避免在托盘上方加一层会抢走日历悬停的组件。
             pointerSource: glass.backdrop?.enabled ? glass.backdrop : null
-            tracking: glass.ready && !glass.backdrop?.onBattery
+            tracking: glass.ready
             // 指针移出或经过空隙时留在上一段，原地淡出
             property Item lastSection: null
             parent: lastSection ?? plate

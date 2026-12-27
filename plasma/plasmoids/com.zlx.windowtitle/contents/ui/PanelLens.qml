@@ -7,7 +7,7 @@ import org.kde.kirigami as Kirigami
 Shape {
     id: lens
     objectName: "panelGlassLens"
-    // 使用电池时停止跟随指针，保留玻璃自身的静态渐变
+    // 顶栏就绪后才跟随指针，停用时保留玻璃自身的静态渐变
     property bool tracking: true
     // 圆角处用曲线渲染保留平滑轮廓。
     preferredRendererType: Shape.CurveRenderer
@@ -19,7 +19,7 @@ Shape {
     property Item area: background?.parent ?? null
     // 内置顶栏从窗口获取指针，旧版面板与无原生背景的宿主沿用悬停处理器
     property QtObject pointerSource: null
-    // 面板隐藏、编辑或使用电池时立即收起光斑
+    // 面板隐藏或编辑时立即收起光斑
     readonly property bool observing: tracking && !!area?.visible
     // 指针在本屏面板中的坐标，移出或暂停时为空
     readonly property var position: {

@@ -20,6 +20,63 @@ Shape {
     readonly property Item icon: iconBox?.children.find(child => child instanceof Kirigami.Icon) ?? null
     readonly property Item frame: task?.children.find(
         child => child.imagePath === "widgets/tasks" && child.isHovered !== undefined) ?? null
+    // 任务下沿标记在父容器中的纵坐标。负值表示仍用 Plasma 的主题底图。
+    property int markerY: -1
+    // 只有本屏当前窗口展开短线，显示桌面时退回运行点
+    property bool selected: false
+    // 保留启动、紧急提醒和原生拖动的状态，不改进度层、图标或点击区域。
+    readonly property bool marked: markerY >= 0 && !!task?.visible && task.width >= 16 && !!frame
+        && !!(task.model?.IsWindow || task.model?.IsGroupParent) && !task.model.IsLauncher
+        && !task.model.IsStartup && !task.tasksRoot?.dragSource
+        && (frame.basePrefix === "normal" || frame.basePrefix === "minimized" || frame.basePrefix === "focus")
+    // 同一任务组用两点表示，保留系统原有的分组规则
+    readonly property bool grouped: !!task?.model?.IsGroupParent || (task?.model?.ChildCount ?? 0) > 1
+    readonly property Item groupArrow: grouped ? (task?.children.find(
+        child => child.imagePath === "widgets/tasks" && child.elementId === "group-expander-top") ?? null) : null
+    Binding {
+        target: glow.frame
+        property: "opacity"
+        when: glow.marked
+        value: 0
+        restoreMode: Binding.RestoreBindingOrValue
+    }
+    Binding {
+        target: glow.groupArrow
+        property: "opacity"
+        when: glow.marked && !!glow.groupArrow
+        value: 0
+        restoreMode: Binding.RestoreBindingOrValue
+    }
+    // 运行点独立于悬停柔光，位于图标下层。亮色笔画由现有玻璃着色器按该段的实际亮度转换。
+    Rectangle {
+        id: mark
+        objectName: "taskStatusMark"
+        parent: glow.parent
+        enabled: false
+        visible: glow.marked
+        z: glow.z + 0.25
+        // 0 为静止的运行点，1 为当前任务的短线；反向切换时从当前宽度直接折返
+        property real emphasis: glow.selected ? 1 : 0
+        Behavior on emphasis {
+            enabled: glow.initialized && glow.marked && Kirigami.Units.shortDuration > 0
+            NumberAnimation { duration: Kirigami.Units.shortDuration; easing.type: Easing.OutCubic }
+        }
+        width: 3 + (glow.grouped ? 3 : 10) * emphasis
+        height: 3
+        radius: height / 2
+        x: Math.round(glow.x + glow.width / 2 - (glow.grouped ? width + 1.5 : width / 2))
+        y: glow.markerY
+        color: Qt.tint(glow.accent, "#c0ffffff")
+        opacity: (glow.minimized ? 0.35 : 0.48) + (glow.minimized ? 0.65 : 0.52) * emphasis
+        Rectangle {
+            visible: glow.grouped
+            x: mark.width + 3
+            width: mark.width
+            height: mark.height
+            radius: mark.radius
+            color: mark.color
+        }
+    }
     readonly property bool hovered: !!icon && !!task?.visible && !!task.containsMouse
         && !task.model?.IsStartup && !task.tasksRoot?.dragSource
     // 观察 Plasma 现有的鼠标左键处理器，菜单、拖动和点击仍由任务管理器接收。

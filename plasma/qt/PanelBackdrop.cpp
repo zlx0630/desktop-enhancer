@@ -1,8 +1,10 @@
+#include <KConfig>
+#include <KConfigGroup>
+#include <kconfig_version.h>
 #include <QApplicationStatic>
 #include <QColor>
 #include <QDBusConnection>
-#include <QDBusPendingReply>
-#include <QDBusServiceWatcher>
+#include <QDBusMessage>
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QGuiApplication>
@@ -28,8 +30,6 @@
 
 namespace {
 const QString providerName = QStringLiteral("zlx-panel-backdrop");
-const QString powerService = QStringLiteral("org.freedesktop.UPower");
-const QString powerPath = QStringLiteral("/org/freedesktop/UPower");
 const QString properties = QStringLiteral("org.freedesktop.DBus.Properties");
 const QString palettePath = QStringLiteral("/DesktopEnhancer/Wallpaper");
 const QString paletteInterface = QStringLiteral("com.zlx.Desktop.Wallpaper");
@@ -110,6 +110,66 @@ QString wallpaperAccent(const Wallpaper &wallpaper) {
     return QColor::fromRgbF(r * scale, g * scale, b * scale).name();
 }
 
+/**
+ * 在后台把主屏的选中色同步给显式启用联动的 Layan 配色。配置写入失败时不广播切换。
+ * @param accent 经过壁纸取色器亮度限制的主屏颜色
+ */
+void syncKdeAccent(const QColor &accent) {
+    // 1. 仅接管上次由本组件写入的强调色。用户换配色、手选其他颜色或改回 KDE 取色后让出控制。
+    KConfig config(QStringLiteral("kdeglobals"), KConfig::SimpleConfig);
+    auto general = config.group("General");
+    const QString previous = general.readEntry("DesktopEnhancerAccent", QString());
+    if (previous.isEmpty() || general.readEntry("AccentColor", QString()) != previous ||
+        general.readEntry("accentColorFromWallpaper", false) ||
+        general.readEntry("ColorScheme", QString()) != QStringLiteral("Layan")) return;
+
+    // 2. 选中底与顶栏完全一致，细线和链接在深色背景上单独提亮，保留警告、错误等语义色。
+    const auto mix = [&accent](const QColor &base, double weight) {
+        const auto channel = [weight](int from, int to) { return qRound(from + (to - from) * weight); };
+        return QStringLiteral("%1,%2,%3").arg(channel(base.red(), accent.red()))
+            .arg(channel(base.green(), accent.green())).arg(channel(base.blue(), accent.blue()));
+    };
+    const QString selection = mix(Qt::white, 1.0);
+    const QString focus = mix(Qt::white, 0.55);
+    const QString text = mix(Qt::white, 0.43);
+    const QString link = mix(Qt::white, 0.30);
+    general.writeEntry("DesktopEnhancerAccent", selection);
+    general.writeEntry("AccentColor", selection);
+    config.group("Colors:Selection").writeEntry("BackgroundNormal", selection);
+    config.group("Colors:Selection").writeEntry("BackgroundAlternate", selection);
+    config.group("Colors:Button").writeEntry("BackgroundAlternate", selection);
+    for (const char *name : {"Colors:Button", "Colors:Complementary", "Colors:Header", "Colors:Selection",
+                             "Colors:Tooltip", "Colors:View", "Colors:Window"}) {
+        auto group = config.group(name);
+        group.writeEntry("DecorationFocus", focus);
+        group.writeEntry("DecorationHover", focus);
+        group.writeEntry("ForegroundActive", text);
+        group.writeEntry("ForegroundLink", link);
+    }
+
+    // 3. 标题栏只在聚焦时染色，使用固定的 Layan 底色，避免多次轮播叠加上一次的色调。
+    const QString header = mix(QColor(49, 49, 58), 0.24);
+    config.group("Colors:Header").writeEntry("BackgroundNormal", header);
+    config.group("WM").writeEntry("activeBackground", header);
+    config.group("WM").writeEntry("activeBlend", header);
+
+    // 4. 所有色值一次落盘，只在实际变更后通知已运行的 KDE 应用重读调色板。
+    if (!config.isDirty()) return;
+#if KCONFIG_VERSION >= QT_VERSION_CHECK(6, 33, 0)
+    const bool saved = config.syncNow();
+#else
+    const bool saved = config.sync();
+#endif
+    if (!saved) {
+        qWarning("Desktop Enhancer: failed to sync KDE wallpaper accent");
+        return;
+    }
+    auto change = QDBusMessage::createSignal(QStringLiteral("/KGlobalSettings"),
+        QStringLiteral("org.kde.KGlobalSettings"), QStringLiteral("notifyChange"));
+    change << 0 << 0; // KGlobalSettings::PaletteChanged
+    QDBusConnection::sessionBus().send(change);
+}
+
 // 所有顶栏共用一个只读端点。D-Bus 只传屏幕名及颜色，不传壁纸路径或图像。
 class WallpaperColors final : public QObject {
     Q_OBJECT
@@ -118,6 +178,11 @@ class WallpaperColors final : public QObject {
 public:
     WallpaperColors() {
         QDBusConnection::sessionBus().registerObject(palettePath, this, QDBusConnection::ExportScriptableProperties);
+        // 屏幕重排时等 Plasma 把主屏和容器对应好，合并短时间内的多次换色。
+        settle.setSingleShot(true);
+        settle.setInterval(300);
+        connect(&settle, &QTimer::timeout, this, &WallpaperColors::syncPrimary);
+        connect(&writer, &QFutureWatcher<void>::finished, this, &WallpaperColors::syncPrimary);
         connect(&worker, &QFutureWatcher<QString>::finished, this, [this] {
             // 解码期间换图、撤屏或销毁桌面时，旧结果不再对应当前壁纸。
             const auto screen = screens.constFind(running);
@@ -135,10 +200,12 @@ public:
     /**
      * 按屏幕合并面板对同一桌面图项的订阅，撤销最后一个订阅时同步移除旧颜色。
      */
-    void track(const QObject *panel, const QString &name = {}, QObject *image = nullptr, const Wallpaper &source = {}) {
+    void track(const QObject *panel, const QString &name = {}, QObject *image = nullptr,
+               const Wallpaper &source = {}, bool primary = false) {
         // 1. 面板跨屏或关闭时，只释放它在原屏幕上的登记。
         for (auto it = screens.begin(); it != screens.end(); ) {
             if (it.key() != name && it->panels.remove(panel) && it->panels.isEmpty()) {
+                if (primaryName == it.key()) primaryName.clear();
                 publish(it.key(), {});
                 it = screens.erase(it);
             } else {
@@ -147,7 +214,15 @@ public:
         }
         if (name.isEmpty() || !image) return;
 
-        // 2. 供电和布局信号不会改动图项。即使路径相同，新图项也需要重新读取。
+        // 2. 主屏变更时复用该屏已有颜色，不必等到下次轮播。
+        if (primary && primaryName != name) {
+            primaryName = name;
+            settle.start();
+        } else if (!primary && primaryName == name) {
+            primaryName.clear();
+        }
+
+        // 3. 布局信号不会改动图项。即使路径相同，新图项也需要重新读取。
         auto &screen = screens[name];
         screen.panels.insert(panel);
         if (screen.image == image && screen.source == source) return;
@@ -158,6 +233,22 @@ public:
     }
 
 private:
+    /**
+     * 只提交主屏最后一次有效取色。写配置期间出现的新颜色在工作线程结束后再处理。
+     */
+    void syncPrimary() {
+        // 1. 等主屏解码和上一轮写入完成，忽略撤屏、解码失败及副屏变化。
+        if (settle.isActive() || writer.isRunning() || primaryName.isEmpty() || primaryName == running) return;
+        const auto screen = screens.constFind(primaryName);
+        if (screen == screens.cend() || screen->pending || !screen->image) return;
+        const QString color = values.value(primaryName).toString();
+        if (color.isEmpty() || color == submitted) return;
+
+        // 2. 将磁盘同步移出面板线程，空闲时不轮询。
+        submitted = color;
+        writer.setFuture(QtConcurrent::run(syncKdeAccent, QColor(color)));
+    }
+
     struct Screen {
         QSet<const QObject *> panels;
         QPointer<QObject> image;
@@ -178,6 +269,7 @@ private:
     }
 
     void publish(const QString &name, const QString &color) {
+        if (name == primaryName) settle.start();
         // 颜色不变时不唤醒其他进程。移除屏幕也发送完整映射，便于消费者清理缓存。
         if (values.value(name).toString() == color) return;
         if (color.isEmpty()) values.remove(name);
@@ -187,6 +279,11 @@ private:
         QDBusConnection::sessionBus().send(change);
     }
 
+    /** Plasma 屏幕编号 0 对应的输出和最近提交给 KDE 的颜色。 */
+    QString primaryName;
+    QString submitted;
+    QTimer settle;
+    QFutureWatcher<void> writer;
     QHash<QString, Screen> screens;
     QVariantMap values;
     QString running;
@@ -246,30 +343,18 @@ private:
     QHash<QString, Wallpaper> entries;
 };
 
-// 供电未知时按电池处理。壁纸颜色只在换图或换屏时更新，实时纹理和指针仅插电时启用。
+// 壁纸颜色只在换图或换屏时更新，顶栏启用期间按事件跟踪指针。
 class PanelBackdrop : public QObject {
     Q_OBJECT
     Q_PROPERTY(QWindow *panel READ panel WRITE setPanel NOTIFY panelChanged)
     Q_PROPERTY(bool enabled READ enabled WRITE setEnabled NOTIFY enabledChanged)
-    Q_PROPERTY(bool onBattery READ onBattery NOTIFY onBatteryChanged)
     Q_PROPERTY(QUrl source READ source NOTIFY sourceChanged)
     Q_PROPERTY(QVariant pointerPosition READ pointerPosition NOTIFY pointerPositionChanged)
 public:
     PanelBackdrop() {
-        // 1. 合并同一轮换图、切屏和布局信号，静止时不唤醒。
+        // 合并同一轮换图、切屏和布局信号，静止时不唤醒。
         refresh.setSingleShot(true);
         connect(&refresh, &QTimer::timeout, this, &PanelBackdrop::sync);
-
-        // 2. 先订阅再异步确认初始电源，服务重启时立即停用旧取样。
-        auto bus = QDBusConnection::systemBus();
-        if (!bus.connect(powerService, powerPath, properties, QStringLiteral("PropertiesChanged"), this,
-                         SLOT(powerChanged(QString,QVariantMap,QStringList)))) return;
-        auto *watch = new QDBusServiceWatcher(powerService, bus, QDBusServiceWatcher::WatchForOwnerChange, this);
-        connect(watch, &QDBusServiceWatcher::serviceOwnerChanged, this, [this] {
-            setBattery(true);
-            readPower();
-        });
-        readPower();
     }
 
     ~PanelBackdrop() override {
@@ -279,7 +364,6 @@ public:
 
     QWindow *panel() const { return window; }
     bool enabled() const { return active; }
-    bool onBattery() const { return battery; }
     QVariant pointerPosition() const { return position; }
     QUrl source() const {
         return token.isEmpty() ? QUrl() : QUrl(QStringLiteral("image://") + providerName + '/' + token);
@@ -328,30 +412,19 @@ public:
 signals:
     void panelChanged();
     void enabledChanged();
-    void onBatteryChanged();
     void sourceChanged();
     void pointerPositionChanged();
 
 private slots:
     void schedule() { refresh.start(0); }
 
-    void powerChanged(const QString &interface, const QVariantMap &changed, const QStringList &invalidated) {
-        if (interface != powerService) return;
-        if (changed.contains(QStringLiteral("OnBattery"))) {
-            setBattery(changed.value(QStringLiteral("OnBattery")));
-        } else if (invalidated.contains(QStringLiteral("OnBattery"))) {
-            setBattery(true);
-            readPower();
-        }
-    }
-
 private:
     /**
-     * 仅在本屏顶栏启用且插电时观察其窗口。切屏或停用时清空旧光斑。
+     * 仅在本屏顶栏启用时观察其窗口。切屏或停用时清空旧光斑。
      */
     void updateTracking() {
         if (window) {
-            if (active && !battery) window->installEventFilter(this);
+            if (active) window->installEventFilter(this);
             else window->removeEventFilter(this);
         }
         if (position.isValid()) {
@@ -387,27 +460,6 @@ private:
         return false;
     }
 
-    void readPower() {
-        auto query = QDBusMessage::createMethodCall(powerService, powerPath, properties, QStringLiteral("Get"));
-        query << powerService << QStringLiteral("OnBattery");
-        auto *reply = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(query), this);
-        connect(reply, &QDBusPendingCallWatcher::finished, this, [this, reply, pending = generation] {
-            // 查询途中发生供电切换时，以较新的信号为准。
-            QDBusPendingReply<QDBusVariant> result = *reply;
-            reply->deleteLater();
-            if (pending == generation && result.isValid()) setBattery(result.value().variant());
-        });
-    }
-    void setBattery(const QVariant &value) {
-        ++generation;
-        const bool next = value.typeId() != QMetaType::Bool || value.toBool();
-        if (battery == next) return;
-        battery = next;
-        updateTracking();
-        schedule();
-        emit onBatteryChanged();
-    }
-
     // 直接订阅宿主已导出的 QML 属性。版本不匹配或尚未就绪时返回空值。
     QVariant observe(QObject *item, const char *name) {
         if (!item) return {};
@@ -420,7 +472,13 @@ private:
         return property.read(item);
     }
 
-    QObject *currentImage(QScreen *screen) {
+    /**
+     * 找到本屏实际显示的壁纸和 Plasma 的屏幕顺序。
+     * @param screen 面板所在的输出
+     * @param primary 仅在桌面容器明确声明屏幕编号为 0 时标记主屏
+     * @return 当前壁纸图项，未就绪或来源不支持时返回空指针
+     */
+    QObject *currentImage(QScreen *screen, bool &primary) {
         // 1. 只跟随面板同屏的 Desktop.qml，活动变化时重新绑定桌面容器。
         for (auto *view : QGuiApplication::allWindows()) {
             if (view->screen() != screen || !view->inherits("DesktopView")) continue;
@@ -434,6 +492,8 @@ private:
                 if (!wallpaper) continue;
                 const auto plugin = observe(wallpaper, "pluginName").toString();
                 if (plugin != QStringLiteral("org.kde.image") && plugin != QStringLiteral("org.kde.slideshow")) continue;
+                const auto index = observe(container, "screen");
+                primary = index.isValid() && index.toInt() == 0;
 
                 // 2. 等 ImageStackView 正式切换到新图，避免重复解码正在加载的下一张。
                 for (auto *item : wallpaper->childItems()) {
@@ -463,7 +523,8 @@ private:
         subscriptions << connect(screen, &QObject::destroyed, this, &PanelBackdrop::schedule);
 
         // 2. 只允许桌面已经选定的本地 JPEG 和 PNG，页面切换时清理失效的图项。
-        auto *image = currentImage(screen);
+        bool primary = false;
+        auto *image = currentImage(screen, primary);
         if (image) subscriptions << connect(image, &QObject::destroyed, this, &PanelBackdrop::schedule);
         const QUrl url = observe(image, "source").toUrl();
         const auto path = url.toLocalFile();
@@ -475,9 +536,9 @@ private:
             return publish({}, nullptr);
         }
 
-        // 3. 低频取色不依赖供电状态。电池和软件渲染下不申请实时纹理。
-        palette->track(this, screen->name(), image, {path, size});
-        if (!active || battery || !jpeg) return publish({}, nullptr);
+        // 3. 先更新本屏主色，只有启用实时纹理且壁纸为 JPEG 时才发布取样。
+        palette->track(this, screen->name(), image, {path, size}, primary);
+        if (!active || !jpeg) return publish({}, nullptr);
         publish({path, size}, image);
     }
 
@@ -511,9 +572,7 @@ private:
     QTimer refresh;
     Wallpaper sample;
     QString token;
-    unsigned generation = 0;
     bool active = false;
-    bool battery = true;
 };
 }
 

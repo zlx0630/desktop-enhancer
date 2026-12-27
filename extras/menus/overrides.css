@@ -13,46 +13,47 @@ popup {
 }
 
 /*
- * Union 无法请求背景模糊，沿用 LiquidGlass.qml 在无模糊时的蓝灰底色和不透明度。
+ * Union 菜单无法请求背景模糊。深灰底仅混入少量系统选中色，避免浅色页面透进来干扰文字。
  */
 menu {
-    background-color: rgba(23, 35, 57, 0.94);
-    color: rgb(241, 246, 252);
-    border-radius: 16px;
+    background-color: mix(rgb(36, 37, 44), var(--highlight-color), 0.14);
+    color: rgb(242, 243, 246);
+    border-radius: 13px;
     border: none;
     padding: 6px;
     margin: 0px;
 }
 
 /*
- * 高光混入系统强调色。展开子菜单时保留父项高光，键盘和鼠标沿用相同的选中反馈。
+ * 键盘选中、指针悬停和子菜单父项沿用文件列表的选中配色，按下时略微加深。
  */
 menu menuitem {
-    height: 34px;
+    height: 32px;
     spacing: 8px;
-    padding: 6px;
+    padding: 5px;
     padding-left: 8px;
     padding-right: 8px;
-    border-radius: 10px;
-    color: rgb(241, 246, 252);
+    border-radius: 8px;
+    color: rgb(242, 243, 246);
 
-    &:hovered, &.with-submenu:highlighted {
-        background-color: modify-color(mix(rgb(221, 240, 255), var(--highlight-color), 0.28) set-alpha 0.22);
+    &:hovered, &:highlighted, &.with-submenu:highlighted {
+        background-color: var(--highlight-color);
+        color: var(--highlight-text-color);
         border: none;
     }
 
     &:pressed, &.with-submenu:pressed {
-        background-color: modify-color(mix(rgb(221, 240, 255), var(--highlight-color), 0.42) set-alpha 0.32);
-        color: rgb(255, 255, 255);
+        background-color: mix(var(--highlight-color), rgb(0, 0, 0), 0.12);
+        color: var(--highlight-text-color);
         border: none;
     }
 
     shortcuttext {
-        color: rgb(206, 222, 242);
+        color: rgb(202, 205, 213);
     }
 
     &:disabled, &:disabled shortcuttext {
-        color: rgba(211, 224, 242, 0.60);
+        color: rgba(213, 216, 224, 0.60);
     }
 }
 
@@ -63,5 +64,5 @@ menu menuseparator {
     inset: 4px;
     inset-left: 10px;
     inset-right: 10px;
-    background-color: rgba(216, 232, 251, 0.16);
+    background-color: rgba(226, 228, 235, 0.14);
 }

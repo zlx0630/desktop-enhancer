@@ -7,6 +7,7 @@ Item {
     id: panel
     width: 300
     height: 40
+    property int markerTop: -1
 
     // 模拟 Plasma 的任务容器，徽标与图标共享一个 Loader。
     component Task: MouseArea {
@@ -24,6 +25,13 @@ Item {
         property alias icon: icon
         property alias badge: badge
         property alias frame: frame
+        property alias groupArrow: groupArrow
+        Item {
+            id: groupArrow
+            property string imagePath: "widgets/tasks"
+            property string elementId: "group-expander-top"
+            visible: !!task.model.IsGroupParent
+        }
         Item {
             id: frame
             property string imagePath: "widgets/tasks"
@@ -121,10 +129,12 @@ Item {
             // 2. 动画中途折返必须从当前轮廓继续，最终对齐原来图标。
             const left = pill.x
             const span = pill.width
+            const normalDuration = pill.slideDuration
             first.model = {IsActive: true}
             if (Kirigami.Units.shortDuration > 0) {
                 fuzzyCompare(pill.x, left, 0.1)
                 fuzzyCompare(pill.width, span, 0.1)
+                verify(pill.slideDuration < normalDuration)
             }
             tryCompare(pill, "progress", 1)
             compare(pill.x, 20)
@@ -141,6 +151,70 @@ Item {
             second.model = {IsActive: false}
             second.x = 36
             motion.localSurface = null
+        }
+
+        function test_statusMarks() {
+            // 分段玻璃按本屏位置显示一个活动短线、两个后台运行点，图标与点击范围不动。
+            const left = panel.children.find(c => c.objectName === "taskStatusMark" && c.x < 50)
+            const right = panel.children.find(c => c.objectName === "taskStatusMark" && c.x > 50)
+            verify(!!left && !!right)
+            const clicks = first.clicks
+            try {
+                panel.markerTop = 32
+                motion.localSurface = panel
+                first.model = {IsWindow: true, IsActive: true}
+                second.model = {IsGroupParent: true, ChildCount: 2}
+                tryCompare(left, "visible", true)
+                tryCompare(left, "width", 13)
+                compare(left.y, 32)
+                compare(first.frame.opacity, 0)
+                compare(right.width, 3)
+                compare(right.children[0].visible, true)
+                compare(second.groupArrow.opacity, 0)
+                const pos = left.mapToItem(panel, 4, 1)
+                mouseClick(panel, pos.x, pos.y)
+                compare(first.clicks, clicks + 1)
+                // 连切或反向以当前状态为准，分组保持两段，显示桌面只保留运行点。
+                for (let i = 0; i < 5; ++i) {
+                    first.model = {IsWindow: true, IsActive: i % 2 !== 0}
+                    second.model = {IsGroupParent: true, IsActive: i % 2 === 0}
+                    wait(12)
+                }
+                tryCompare(left, "width", 3)
+                tryCompare(right, "width", 6)
+                compare(right.children[0].width, 6)
+                motion.showingDesktop = true
+                tryCompare(right, "width", 3)
+                first.model = {IsWindow: true, IsMinimized: true}
+                first.frame.basePrefix = "minimized"
+                verify(left.visible && left.opacity < right.opacity)
+                // 原生紧急提醒、固定启动器、拖动和卸载仍能恢复系统底图。
+                first.frame.basePrefix = "attention"
+                compare(first.frame.opacity, 1)
+                verify(!left.visible)
+                first.frame.basePrefix = "normal"
+                first.model = {IsLauncher: true}
+                verify(!left.visible)
+                first.model = {IsWindow: true, IsStartup: true}
+                verify(!left.visible)
+                second.tasksRoot.dragSource = second
+                compare(second.groupArrow.opacity, 1)
+                compare(second.frame.opacity, 1)
+                second.tasksRoot.dragSource = null
+                verify(right.visible)
+                panel.markerTop = -1
+                compare(second.frame.opacity, 1)
+                compare(second.groupArrow.opacity, 1)
+            } finally {
+                motion.showingDesktop = false
+                panel.markerTop = -1
+                motion.localSurface = null
+                first.frame.basePrefix = "normal"
+                second.tasksRoot.dragSource = null
+                first.model = {IsActive: true}
+                second.model = {IsActive: false}
+                mouseMove(panel, 250, 18)
+            }
         }
 
         function test_lampFeedback() {

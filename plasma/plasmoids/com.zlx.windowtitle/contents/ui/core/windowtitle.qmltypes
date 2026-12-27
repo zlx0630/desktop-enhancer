@@ -8,14 +8,12 @@ Module {
         exportMetaObjectRevisions: [256]
         Property { name: "panel"; type: "QWindow"; isPointer: true; read: "panel"; write: "setPanel"; notify: "panelChanged" }
         Property { name: "enabled"; type: "bool"; read: "enabled"; write: "setEnabled"; notify: "enabledChanged" }
-        Property { name: "onBattery"; type: "bool"; isReadonly: true; read: "onBattery"; notify: "onBatteryChanged" }
         Property { name: "source"; type: "QUrl"; isReadonly: true; read: "source"; notify: "sourceChanged" }
         Property { name: "pointerPosition"; type: "QVariant"; isReadonly: true; read: "pointerPosition"; notify: "pointerPositionChanged" }
         Method { name: "publishIcons"; Parameter { name: "areas"; type: "QVector4D" } }
         Method { name: "publishTrayIcons"; Parameter { name: "boxes"; type: "int"; isList: true } }
         Signal { name: "panelChanged" }
         Signal { name: "enabledChanged" }
-        Signal { name: "onBatteryChanged" }
         Signal { name: "sourceChanged" }
         Signal { name: "pointerPositionChanged" }
     }

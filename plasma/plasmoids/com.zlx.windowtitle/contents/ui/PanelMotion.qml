@@ -17,8 +17,11 @@ Item {
         }
         return null
     }
-    // 只替换选中任务的底图，图标、进度、通知徽标和输入仍由 Plasma 处理。
-    readonly property Item focusFrame: activeTask?.children.find(
+    // 换算到本屏任务容器坐标，和 KWin 的图标保护矩形共用同一条分界线
+    readonly property int markerY: (localSurface?.markerTop ?? -1) >= 0 && taskList?.parent
+        ? Math.round(taskList.y + (taskList.height - localSurface.height) / 2 + localSurface.markerTop) : -1
+    // 旧面板只替换选中任务的底图。分段玻璃由每个任务自己接管状态，避免同一属性被绑定两次。
+    readonly property Item focusFrame: markerY >= 0 ? null : activeTask?.children.find(
         item => item.basePrefix === "focus" && item.imagePath === "widgets/tasks") ?? null
     Binding {
         target: motion.focusFrame
@@ -38,8 +41,9 @@ Item {
         visible: !!motion.taskList && opacity > 0
         opacity: motion.activeTask ? 1 : 0
         readonly property color accent: selectionColor(1, motion.Kirigami.Theme.highlightColor)
-        // 活动任务与切换器共用实色底，避免壁纸和面板白光二次改变选中色。
+        // 选中状态由短线表示，滑动底片只保留本屏壁纸色的柔光。
         color: {
+            if (motion.markerY >= 0) return Qt.alpha(accent, 0.17)
             if (wallpaperAccent.a > 0) return accent
             return motion.localSurface ? Qt.tint(Qt.alpha(accent, 0.38), "#16ffffff") : Qt.alpha(accent, 0.28)
         }
@@ -60,9 +64,9 @@ Item {
         property Item targetTask: null
         property real progress: 1
         property bool distant: false
-        // 关闭动画时 Kirigami 仍可能保留 1 毫秒的长动画，用短动画时长判断是否立即就位。
-        readonly property int slideDuration: Kirigami.Units.shortDuration > 0
-            ? Math.round(Kirigami.Units.longDuration * 0.85) : 0
+        // 前一轮滑动尚未结束时，直接从当前轮廓用一半时长追上新焦点
+        property bool rapid: false
+        readonly property int slideDuration: Math.round(Kirigami.Units.shortDuration * (rapid ? 0.75 : 1.5))
         onBoundsChanged: {
             // 1. 同一任务位置微调时只更新终点，避免面板重排让动画不断重新起步。
             if (bounds.width <= 0) return
@@ -75,7 +79,9 @@ Item {
             const distance = Math.abs(bounds.x - current.x)
             const moving = slideDuration > 0 && opacity > 0.1 && current.width > 0
                 && distance > 0 && restoredTask !== motion.activeTask
+            const redirecting = slide.running
             slide.stop()
+            rapid = redirecting
             distant = moving && distance > 2.2 * bounds.width
             targetTask = motion.activeTask
             originBounds = distant ? bounds : current
@@ -142,9 +148,10 @@ Item {
             NumberAnimation { duration: Kirigami.Units.shortDuration; easing.type: Easing.OutCubic }
         }
         Rectangle {
+            visible: motion.markerY < 0
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
-            // 内置面板只在当前图标下方留一个亮点，随活动项滑动，不盖住应用徽标。
+            // 无分段标记的面板保留原有指示点。
             width: motion.localSurface ? 4 : parent.width * 0.45
             height: motion.localSurface ? 4 : 2
             radius: height / 2
@@ -163,6 +170,8 @@ Item {
             required property var modelData
             task: modelData
             taskList: motion.taskList
+            markerY: motion.markerY
+            selected: motion.activeTask === task
             showingDesktop: motion.showingDesktop
             onPressedChanged: if (pressed) capsule.pressSource = feedback
             onRestored: {

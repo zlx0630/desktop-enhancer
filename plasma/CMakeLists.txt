@@ -1,4 +1,5 @@
 find_package(Qt6 6.9 REQUIRED COMPONENTS Concurrent Gui Qml Quick)
+find_package(KF6Config REQUIRED)
 find_package(LibTaskManager REQUIRED)
 find_program(PLASMA_QMLTEST qmltestrunner HINTS /usr/lib/qt6/bin REQUIRED)
 
@@ -24,7 +25,7 @@ endfunction()
 
 panel_plugin(windowtitle com.zlx.windowtitle qt/TitlePlugin.cpp)
 target_sources(windowtitle PRIVATE qt/PanelBackdrop.cpp)
-target_link_libraries(windowtitle PRIVATE Qt6::Concurrent Qt6::Gui Qt6::DBus Qt6::Quick)
+target_link_libraries(windowtitle PRIVATE Qt6::Concurrent Qt6::Gui Qt6::DBus Qt6::Quick KF6::ConfigCore)
 add_dependencies(windowtitle liquid_glass)
 panel_plugin(islandcore com.zlx.messageisland qt/CorePlugin.cpp)
 install(DIRECTORY plasmoids/ DESTINATION share/plasma/plasmoids)
@@ -33,6 +34,6 @@ file(GLOB_RECURSE assets CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}
 foreach(asset IN LISTS assets)
     configure_file("${asset}" "${asset}" COPYONLY)
 endforeach()
-# 离屏测试没有合成器，不能误订阅真实桌面的玻璃服务。
+# 隔离桌面与电源服务，验证没有 UPower 时顶栏仍能跟随指针。
 add_test(NAME plasma_components COMMAND ${PLASMA_QMLTEST} -input "${CMAKE_CURRENT_BINARY_DIR}/tests")
-set_tests_properties(plasma_components PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null")
+set_tests_properties(plasma_components PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null;DBUS_SYSTEM_BUS_ADDRESS=unix:path=/dev/null")
