@@ -22,6 +22,13 @@ Module {
             Parameter { name: "name"; type: "QString" }
         }
         Method {
+            name: "trayService"
+            type: "QString"
+            Parameter { name: "model"; type: "QAbstractItemModel"; isPointer: true }
+            Parameter { name: "entry"; type: "QString" }
+            Parameter { name: "name"; type: "QString" }
+        }
+        Method {
             name: "eligible"
             type: "bool"
             Parameter { name: "flags"; type: "QVariantMap" }

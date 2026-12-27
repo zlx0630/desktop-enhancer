@@ -68,13 +68,33 @@ Item {
     }
 
     /**
-     * 使用任务栏的窗口激活接口，由 KWin 切换到窗口所在的桌面并还原最小化。
+     * 消息列表与预览共用跳转入口。一次点击只派发一次动作，防止托盘把刚打开的窗口再次隐藏。
+     * @param entry 通知的桌面应用标识
+     * @param name 通知的应用名称
+     * @param defaultAction 仍有效时由原生通知打开具体会话，过期或没有动作时传入 null
+     * @return 已交给应用或桌面处理时返回 true，找不到目标时返回 false 供原入口展开阅读
      */
-    function activateWindow(entry, name) {
-        const target = findWindow(entry, name)
-        if (!target) return false
+    function openApplication(entry, name, defaultAction) {
+        // 1. 在通知索引和弹窗仍有效时调用应用提供的动作，保留会话定位和激活令牌。
+        if (defaultAction) {
+            defaultAction()
+        } else {
+            // 2. 历史通知优先还原已有窗口，包括最小化和其他虚拟桌面上的窗口。
+            const target = findWindow(entry, name)
+            if (target) {
+                windows.requestActivate(target)
+            } else {
+                // 3. 仅剩托盘时复用 Plasma 的左键激活接口，时钟提供本次点击所在的屏幕。
+                const tray = center?.plasmoid?.containment
+                const anchor = panel?.clockItem
+                if (!anchor || !tray?.systemTrayModel || typeof tray.activate !== "function") return false
+                const service = rules.trayService(tray.systemTrayModel, entry || "", name || "")
+                if (!service) return false
+                tray.activate(service, anchor.mapToGlobal(anchor.width / 2, anchor.height), anchor)
+            }
+        }
+        // 4. 只有成功派发动作才收起列表。
         if (messages.opened) messages.dialog.visible = false
-        windows.requestActivate(target)
         return true
     }
 
@@ -151,21 +171,20 @@ Item {
         if (old && old !== popup) Qt.callLater(function() { bridge.expire(old) })
     }
     /**
-     * 激活已运行的应用，同时保留原通知打开具体会话的默认动作。
+     * 点击当前预览时优先进入对应会话，无可用目标时打开未读列表。
      */
     function activate() {
         // 1. 动作执行后原通知可能被应用撤销，先记录所需字段。
         const popup = current
         if (!popup) return
         const key = popup.notificationId
-        const canOpen = popup.hasDefaultAction
-        const activated = activateWindow(popup.desktopEntry, popup.applicationName)
-        // 2. 无动作且未找到窗口时保留未读，展开消息列表供阅读。
-        if (canOpen) popup.modelInterface.defaultActionInvoked()
-        else if (!activated) openCenter()
-        bubble.dismiss()
+        const activated = openApplication(popup.desktopEntry, popup.applicationName,
+            popup.hasDefaultAction ? () => popup.modelInterface.defaultActionInvoked() : null)
+        // 2. 未找到目标时保留未读。原生回调可能已移除旧预览，不收起新到的通知。
+        if (!activated) openCenter()
+        if (current === popup) bubble.dismiss()
         // 3. 等原生弹窗完成过期处理再标记已读，防止其重写阅读状态。
-        if (activated || canOpen) Qt.callLater(function() { messages.history.markRead(key) })
+        if (activated) Qt.callLater(function() { messages.history.markRead(key) })
     }
     Connections {
         target: bridge.popups

@@ -4,6 +4,7 @@ import QtQuick.Shapes
 import org.kde.kirigami as Kirigami
 import "core" as Core
 import "../../../../../desktop-enhancer/glass" as Material
+import "../../../../../desktop-enhancer/glass/palette" as Palette
 
 // 在时钟上方绘制，不修改时钟的布局、日历和未读消息入口。
 Item {
@@ -14,22 +15,29 @@ Item {
     parent: anchorItem?.parent?.parent ?? null
     readonly property Item status: parent?.children.find(
         item => item.objectName === "messageIslandClock") ?? null
+    // 消息岛留出时间栏时，图标和数值直接在该栏绘制，不创建第二个提示窗口。
+    readonly property Item inlineSlot: status?.preview?.meterSlot ?? null
     readonly property bool available: !!anchorItem?.visible && !!anchorItem?.Window.window?.visible
         && anchorItem.height >= 20 && clockWidth >= 100 && edge > 110
-        && !status?.preview?.opened && !(status?.preview?.progress > 0)
+        && (!!inlineSlot || (!status?.preview?.opened && !(status?.preview?.progress > 0)))
     readonly property real clockWidth: (anchorItem?.width ?? 0) + 2 * margin
     readonly property real edge: anchorItem?.parent ? anchorItem.parent.x + anchorItem.x + anchorItem.width + margin : 0
     // 只在时钟左侧的空隙内展开，不遮挡标题与启动器
     readonly property real capacity: anchorItem?.children.find(
         item => item.objectName === "panelClockGlass" && item.visible)?.capacity ?? (edge - 8)
     readonly property bool compact: margin === 12
+    // 与活动任务共用本屏主色，壁纸还未就绪时使用系统选中色。
+    readonly property color accent: {
+        const base = Palette.Wallpaper.accent(Screen.name)
+        return base.a > 0 ? base : Kirigami.Theme.highlightColor
+    }
     property real progress: hold.running && available ? 1 : 0
     property string icon: ""
     property string displayName: ""
     property int percent: 0
     property int maximum: 100
 
-    // 消息预览优先，结束后不再重播过期的调节提示。
+    // 消息收起、空间不足或顶栏隐藏时，不把旧数值带回普通时钟。
     onAvailableChanged: {
         if (!available) {
             hold.stop()
@@ -37,6 +45,12 @@ Item {
         }
     }
     Timer { id: hold; interval: 1300 }
+    Binding {
+        when: !!meter.inlineSlot
+        target: meter.inlineSlot
+        property: "meterProgress"
+        value: meter.visible ? meter.progress : 0
+    }
     Core.PanelOsd {
         onPresented: popup => meter.present(popup)
     }
@@ -78,20 +92,27 @@ Item {
     opacity: Math.min(1, progress * 1.7)
     Behavior on progress {
         enabled: meter.available && Kirigami.Units.shortDuration > 0
-        NumberAnimation { duration: Kirigami.Units.longDuration; easing.type: Easing.OutCubic }
+        NumberAnimation {
+            duration: Math.round(Kirigami.Units.shortDuration * (meter.inlineSlot ? 1 : 1.5))
+            easing.type: Easing.OutCubic
+        }
     }
 
     Item {
+        // 调节期间只借用消息右侧，不移动发送人、正文和点击区域。
+        parent: meter.inlineSlot ?? meter
+        visible: meter.visible
+        enabled: false
         anchors.fill: parent
-        anchors.leftMargin: 11
-        anchors.rightMargin: 11
-        opacity: meter.progress
-        transform: Translate { y: (1 - meter.progress) * 6 }
+        anchors.leftMargin: meter.inlineSlot ? 0 : 11
+        anchors.rightMargin: meter.inlineSlot ? 0 : 11
+        opacity: meter.inlineSlot ? Math.max(0, 2 * meter.progress - 1) : meter.progress
+        transform: Translate { y: (1 - meter.progress) * (meter.inlineSlot ? 2 : 6) }
         // 直接绘制浅色轮廓，主题包缺少静音或超额音量图标时仍然可辨。
         Item {
             id: symbol
             anchors.verticalCenter: parent.verticalCenter
-            width: meter.compact ? 16 : 18
+            width: meter.inlineSlot ? 14 : meter.compact ? 16 : 18
             height: width
             Shape {
                 anchors.centerIn: parent
@@ -100,7 +121,7 @@ Item {
                 scale: symbol.width / 24
                 ShapePath {
                     fillColor: "transparent"
-                    strokeColor: "#fff6fb"
+                    strokeColor: "white"
                     strokeWidth: 2
                     capStyle: ShapePath.RoundCap
                     joinStyle: ShapePath.RoundJoin
@@ -124,23 +145,26 @@ Item {
             text: meter.displayName
             textFormat: Text.PlainText
             font.pixelSize: 12
-            color: "#fff6fb"
-            width: Math.max(0, Math.min(implicitWidth, 96, meter.width - 128))
+            color: "white"
+            width: meter.inlineSlot ? 0 : Math.max(0, Math.min(implicitWidth, 96, meter.width - 128))
+            visible: width > 0
             elide: Text.ElideMiddle
         }
         Rectangle {
-            anchors.left: label.right
-            anchors.leftMargin: label.width ? 7 : 0
-            anchors.right: number.left
-            anchors.rightMargin: 8
+            anchors.left: meter.inlineSlot ? symbol.right : label.right
+            anchors.leftMargin: meter.inlineSlot ? 4 : label.width ? 7 : 0
+            anchors.right: meter.inlineSlot ? parent.right : number.left
+            anchors.rightMargin: meter.inlineSlot ? 0 : 8
             anchors.verticalCenter: parent.verticalCenter
-            height: 5
-            radius: 2.5
-            color: "#625260"
+            anchors.verticalCenterOffset: meter.inlineSlot ? 8 : 0
+            height: meter.inlineSlot ? 3 : 5
+            radius: height / 2
+            color: Qt.tint(meter.accent, "#80000000")
             Rectangle {
                 height: parent.height
                 radius: parent.radius
-                color: meter.percent > 100 ? "#ffad75" : "#f1adcc"
+                // 仅放大音量超过 100% 时使用警示色。
+                color: meter.percent > 100 ? "#ffad75" : Qt.tint(meter.accent, "#80ffffff")
                 width: parent.width * meter.percent / meter.maximum
                 Behavior on width {
                     enabled: meter.progress === 1 && Kirigami.Units.shortDuration > 0
@@ -150,12 +174,14 @@ Item {
         }
         Material.GlassText {
             id: number
+            objectName: "meterPercent"
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
+            anchors.verticalCenterOffset: meter.inlineSlot ? -2 : 0
             text: meter.percent + "%"
-            font.pixelSize: meter.compact ? 12 : 13
+            font.pixelSize: meter.inlineSlot || meter.compact ? 12 : 13
             font.features: ({"tnum": 1})
-            color: "#fff6fb"
+            color: "white"
         }
     }
 }

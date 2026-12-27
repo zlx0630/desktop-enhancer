@@ -77,6 +77,81 @@ fn exact_id_wins_and_most_recent_breaks_ties() {
 }
 
 #[test]
+fn prefer_exact_window_over_a_different_package_of_the_same_app() {
+    let tasks = [
+        ffi::Candidate {
+            row: 3,
+            app_id: "wechat-universal".into(),
+            app_name: "微信 Universal".into(),
+            attention: true,
+            active: true,
+            activated_ms: 600,
+        },
+        ffi::Candidate {
+            row: 5,
+            app_id: "wechat".into(),
+            app_name: "微信".into(),
+            attention: false,
+            active: false,
+            activated_ms: 100,
+        },
+    ];
+    assert_eq!(select_window("wechat", "微信", &tasks[..1]), 3);
+    assert_eq!(select_window("", "微信", &tasks[..1]), 3);
+    assert_eq!(select_window("WeChat.desktop", "微信", &tasks), 5);
+    assert_eq!(select_window("wechat-universal", "微信", &tasks), 3);
+    assert_eq!(
+        select_window("wechat_devtools", "微信开发者工具", &tasks),
+        -1
+    );
+}
+
+#[test]
+fn match_tray_identifiers_without_substring_guesses() {
+    let item = |row, id: &str, label: &str| ffi::TrayItem {
+        row,
+        app_id: id.into(),
+        app_name: label.into(),
+    };
+    let items = [
+        item(1, "wechat", "微信"),
+        item(4, "lark_status_icon_1", "Lark"),
+        item(5, "TelegramDesktop", "Telegram"),
+        item(8, "QQ", "QQ"),
+        item(9, "org.example.Reader", "阅读器"),
+        item(10, "ChatGPT-API", "ChatGPT-API"),
+    ];
+    assert_eq!(select_tray("wechat-universal.desktop", "", &items), 1);
+    assert_eq!(select_tray("", "飞书", &items), 4);
+    assert_eq!(select_tray("org.telegram.desktop", "", &items), 5);
+    assert_eq!(select_tray("org.telegram.desktop.desktop", "", &items), 5);
+    assert_eq!(select_tray("com.qq.QQ", "", &items), 8);
+    assert_eq!(select_tray("ORG.EXAMPLE.reader.desktop", "", &items), 9);
+    assert_eq!(select_tray("", "阅读器", &items), 9);
+    assert_eq!(select_tray("chatgpt", "ChatGPT", &items), -1);
+    assert_eq!(select_tray("lark_status_icon_helper", "", &items), -1);
+    assert_eq!(select_tray("", "", &items), -1);
+    assert_eq!(select_tray("wechat", "", &[]), -1);
+}
+
+#[test]
+fn tray_accounts_must_have_one_best_match() {
+    let items = [
+        (1, "lark_status_icon_1"),
+        (2, "lark_status_icon_2"),
+        (6, "feishu"),
+    ]
+    .map(|(row, id)| ffi::TrayItem {
+        row,
+        app_id: id.into(),
+        app_name: "飞书".into(),
+    });
+    assert_eq!(select_tray("feishu", "飞书", &items[..2]), -1);
+    assert_eq!(select_tray("feishu", "飞书", &items), 6);
+    assert_eq!(select_tray("lark_status_icon_2", "", &items), 2);
+}
+
+#[test]
 fn only_new_and_unread() {
     assert!(!unread(true, 200, 100));
     assert!(!unread(false, 100, 100));

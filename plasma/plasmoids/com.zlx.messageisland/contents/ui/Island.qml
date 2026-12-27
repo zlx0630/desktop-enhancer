@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls as Controls
+import QtQuick.Effects
 import "../../../../../desktop-enhancer/glass" as Material
 import "core" as Core
 import org.kde.plasma.core as PlasmaCore
@@ -39,14 +40,23 @@ Item {
     readonly property real limit: Math.max(clockWidth, Math.min(glassFace?.capacity ?? (edge - 25), small ? 374 : 432))
     // 空间只够一行短文时，暂时让出时间戳的位置
     readonly property bool compact: limit < 212
+    // 只借出完全展开的时间栏。窄屏或收放途中保留系统调节提示。
+    readonly property Item meterSlot: opened && progress === 1 && !compact ? stamp : null
     property real contentWidth: Math.min(limit, Math.max(clockWidth, Math.ceil(line.naturalWidth)))
     Behavior on contentWidth {
         enabled: island.opened && island.progress === 1 && Kirigami.Units.shortDuration > 0
         NumberAnimation { duration: Kirigami.Units.shortDuration; easing.type: Easing.OutCubic }
     }
-    // 摘要保持静止，仍按展开后省略的文字宽度给出 8 到 20 秒阅读时间。
-    readonly property int overflow: Math.max(0, Math.ceil(line.naturalWidth - limit))
-    readonly property int displayTime: rules.displayMs(rules.scrollMs(overflow))
+    // 用展开后的宽度判断是否需要滚动，胶囊伸缩时不改变阅读节奏
+    readonly property int overflow: body ? Math.max(0, Math.ceil(line.naturalWidth - limit)) : 0
+    readonly property bool scrollable: overflow > 0 && Kirigami.Units.shortDuration > 0
+    // 以每秒 48 个逻辑像素阅读。起步和收尾各走半段匀速距离，极短的正文省去匀速段
+    readonly property int travelMs: rules.scrollMs(overflow)
+    readonly property int rampMs: Math.min(360, travelMs)
+    readonly property real rampPart: rampMs / (2 * travelMs)
+    // 滚动时给首尾留足阅读时间，静态预览仍按原有时限收起
+    readonly property int displayTime: scrollable ? lead.duration + travelMs + rampMs + tail.duration
+                                                 : rules.displayMs(travelMs)
     visible: progress > 0 && anchorItem !== null
     enabled: opened
     width: clockWidth + progress * (Math.min(contentWidth, limit) - clockWidth)
@@ -62,8 +72,15 @@ Item {
     clip: true
     opacity: Math.min(1, progress * 4)
     Behavior on progress {
+        id: resizing
         enabled: Kirigami.Units.shortDuration > 0
-        NumberAnimation { duration: 240; easing.type: Easing.InOutCubic }
+        // 收放中途被新消息或关闭操作打断时，从当前宽度用半程时间接续。
+        property bool reversing: false
+        onTargetValueChanged: reversing = island.progress > 0 && island.progress < 1
+        NumberAnimation {
+            duration: Math.round(Kirigami.Units.shortDuration * (resizing.reversing ? 0.75 : 1.5))
+            easing.type: Easing.InOutCubic
+        }
     }
     /**
      * 同一应用连续到达的消息显示合计数，计时从最后一条开始。
@@ -76,11 +93,16 @@ Item {
      */
     function present(key, app, sender, text, icon, canOpen) {
         // 1. 在更新编号前区分新通知和原位更新，保留同一条消息的阅读位置。
-        const same = key === messageId
-        const replace = opened && progress === 1 && !same && text && text !== body
+        const same = opened && key === messageId
+        const replace = opened && progress === 1 && text && text !== body
         if (!same) {
             detailView.cancelFlick()
             detailView.contentY = 0
+        }
+        // 2. 新消息或正文变化从头开始，只更新元数据时继续原来的滚动。
+        if (!same || text !== body) {
+            reading.stop()
+            viewport.position = 0
         }
         amount = rules.nextCount(opened ? amount : 0, client, app, same)
         messageId = key
@@ -90,23 +112,46 @@ Item {
         iconName = icon
         actionable = !!canOpen
         timeText = Qt.formatTime(new Date(), "HH:mm")
-        // 2. 新正文只淡入一次，图标和发送人不参与切换动画。
+        // 3. 新正文只淡入一次，图标和发送人不参与切换动画。
         fade.stop()
         bodyText.opacity = 1
         if (replace && Kirigami.Units.shortDuration > 0) fade.start()
         opened = true
-        if (!inspecting) timeout.restart()
+        startReading()
     }
+    /**
+     * 胶囊展开后只播放一次。可用宽度改变时，按正文是否放得下切换静态计时与滚动。
+     */
+    function startReading() {
+        // 1. 展开过程中不开始计时，收起后忽略待处理的布局变化。
+        if (!opened || progress !== 1) return
+        // 2. 静态摘要与滚动互斥，避免定时器在长消息读完前关闭预览。
+        if (scrollable) {
+            timeout.stop()
+            if (!reading.running) reading.start()
+        } else {
+            reading.stop()
+            viewport.position = 0
+            if (!inspecting) timeout.restart()
+        }
+    }
+    // 面板挪动或调整动画设置后，等本轮布局更新完再重新判断。
+    onScrollableChanged: if (opened) Qt.callLater(startReading)
     /**
      * 隐藏预览，淡出完成后不保留通知文本。
      */
     function dismiss() {
+        // 保留当前位置直到胶囊消失，避免收起时文字闪回开头。
+        reading.stop()
         timeout.stop()
         opened = false
     }
     onProgressChanged: {
-        // 退出动画结束后清除摘要和悬停窗口里的消息。
+        // 1. 从完全展开的第一帧开始停留。
+        if (opened && progress === 1) startReading()
+        // 2. 退出动画结束后清除摘要和悬停窗口里的消息。
         if (!opened && progress === 0) {
+            viewport.position = 0
             title = ""
             body = ""
             messageId = null
@@ -114,10 +159,10 @@ Item {
             client = ""
         }
     }
-    // 离开摘要和全文窗口后，重新给予一次完整的阅读时间。
+    // 静态摘要离开后重新计时，滚动正文则由动画组在原位置暂停和恢复。
     onInspectingChanged: {
         if (inspecting) timeout.stop()
-        else if (opened) timeout.restart()
+        else if (opened && !scrollable) timeout.restart()
     }
     NumberAnimation {
         id: fade
@@ -129,6 +174,40 @@ Item {
         easing.type: Easing.OutCubic
     }
     Timer { id: timeout; interval: island.displayTime; onTriggered: island.dismiss() }
+    SequentialAnimation {
+        id: reading
+        paused: running && island.inspecting
+        // 两个二次曲线与中间段的交界速度相同，长消息只延长匀速段。
+        PauseAnimation { id: lead; duration: 1000 }
+        NumberAnimation {
+            target: viewport
+            property: "position"
+            from: 0
+            to: island.rampPart
+            duration: island.rampMs
+            easing.type: Easing.InQuad
+        }
+        NumberAnimation {
+            target: viewport
+            property: "position"
+            from: island.rampPart
+            to: 1 - island.rampPart
+            duration: island.travelMs - island.rampMs
+        }
+        NumberAnimation {
+            target: viewport
+            property: "position"
+            from: 1 - island.rampPart
+            to: 1
+            duration: island.rampMs
+            easing.type: Easing.OutQuad
+        }
+        PauseAnimation {
+            id: tail
+            duration: Math.max(1600, rules.displayMs(island.travelMs) - lead.duration - island.travelMs - island.rampMs)
+        }
+        onFinished: island.dismiss()
+    }
     Item {
         id: line
         anchors.fill: parent
@@ -163,23 +242,58 @@ Item {
         }
         Item {
             id: viewport
+            // 进度只由阅读动画写入。以展开后的距离为准，收起时末字不会跟着裁剪区加速
+            property real position: 0
+            readonly property real offset: position * island.overflow
             anchors.left: sender.right
             anchors.leftMargin: island.body ? 12 : 0
             anchors.right: divider.left
             anchors.rightMargin: 10
             height: parent.height
             clip: true
+            // 只给可见的正文区域做透明遮罩，不为整条长消息分配纹理。
+            layer.enabled: island.scrollable && island.progress === 1 && width > 0
+                && GraphicsInfo.api !== GraphicsInfo.Software
+            // 原生字形按整像素绘制，小数位移交给平滑采样的可见图层，首尾停下时对齐像素。
+            layer.smooth: true
+            transform: Translate {
+                x: viewport.layer.enabled ? Math.floor(viewport.offset) - viewport.offset : 0
+            }
+            layer.effect: MultiEffect {
+                autoPaddingEnabled: false
+                maskEnabled: true
+                maskSource: fadeMask
+                maskThresholdMin: 0.5
+                maskSpreadAtMin: 1
+            }
             Material.GlassText {
                 id: bodyText
                 objectName: "bodyText"
-                width: Math.max(0, parent.width)
+                x: viewport.layer.enabled ? -Math.floor(viewport.offset) : -viewport.offset
+                width: island.scrollable ? implicitWidth : Math.max(0, parent.width)
                 anchors.verticalCenter: parent.verticalCenter
                 text: island.body
                 textFormat: Text.PlainText
                 maximumLineCount: 1
-                elide: Text.ElideRight
+                elide: island.scrollable ? Text.ElideNone : Text.ElideRight
                 color: "#f6fbff"
                 font.pixelSize: island.textSize
+            }
+        }
+        Rectangle {
+            id: fadeMask
+            anchors.fill: viewport
+            visible: false
+            layer.enabled: viewport.layer.enabled
+            // 仅在还有隐藏文字的一侧渐隐，首字和末字停下时保持完整
+            readonly property real span: Math.max(1, Math.min(island.textSize, width / 4))
+            readonly property real ratio: span / Math.max(4, width)
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: Qt.rgba(1, 1, 1, Math.max(0, 1 - viewport.offset / fadeMask.span)) }
+                GradientStop { position: fadeMask.ratio; color: "white" }
+                GradientStop { position: 1 - fadeMask.ratio; color: "white" }
+                GradientStop { position: 1; color: Qt.rgba(1, 1, 1, Math.max(0, 1 - (island.overflow - viewport.offset) / fadeMask.span)) }
             }
         }
         Rectangle {
@@ -191,16 +305,24 @@ Item {
             height: 14
             color: "#62e2f5ff"
         }
-        Material.GlassText {
+        Item {
             id: stamp
+            // 调节提示只更新淡入进度，时间和条数保留原来的绑定与占位。
+            property real meterProgress: 0
             anchors.right: parent.right
             anchors.rightMargin: island.compact ? 0 : 15
             visible: !island.compact
-            width: island.compact ? 0 : implicitWidth
+            width: island.compact ? 0 : Math.max(54, timestamp.implicitWidth)
+            height: parent.height
             anchors.verticalCenter: parent.verticalCenter
-            color: "#f0f9ff"
-            text: island.amount > 1 ? island.amount + " 条" : island.timeText
-            font.pixelSize: island.textSize - 1
+            Material.GlassText {
+                id: timestamp
+                anchors.centerIn: parent
+                opacity: Math.max(0, 1 - 2 * stamp.meterProgress)
+                color: "#f0f9ff"
+                text: island.amount > 1 ? island.amount + " 条" : island.timeText
+                font.pixelSize: island.textSize - 1
+            }
         }
     }
     // 提示窗口由 Plasma 在顶栏外定位，正文高度不受面板限制。

@@ -43,6 +43,23 @@ Item {
                 compare(history.window, null)
             }
         }
+        function test_readAndReopen() {
+            // 1. 全部已读后，退场结束应关闭并释放弹窗，包括系统禁用动画的场景。
+            popup.toggle()
+            tryCompare(popup, "opened", true)
+            const action = findChild(popup.item.mainItem, "markAll")
+            verify(!!action)
+            action.clicked(null)
+            tryCompare(popup, "item", null)
+            // 2. 再次打开应从正常状态开始，不能继承上次的退场进度。
+            popup.toggle()
+            tryCompare(popup, "opened", true)
+            const center = findChild(popup.item.mainItem, "messages").parent
+            compare(center.exitProgress, 0)
+            tryCompare(center, "reveal", 1)
+            popup.toggle()
+            tryCompare(popup, "item", null)
+        }
         function test_reopen() {
             popup.toggle()
             tryCompare(popup, "opened", true)

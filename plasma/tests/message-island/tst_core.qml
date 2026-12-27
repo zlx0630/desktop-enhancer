@@ -5,6 +5,7 @@ import "../../plasmoids/com.zlx.messageisland/contents/ui/core" as Core
 TestCase {
     name: "Core"
     Core.IslandCore { id: rules }
+    ListModel { id: tray }
 
     function test_text() {
         compare(rules.plain("<b>项目</b>  &amp;  会议 🗓"), "项目 & 会议 🗓")
@@ -22,5 +23,19 @@ TestCase {
         verify(rules.unread(false, new Date(101), new Date(100)))
         verify(!rules.unread(false, new Date(100), new Date(100)))
         verify(!rules.unread(true, new Date(101), new Date(100)))
+    }
+    function test_trayService() {
+        tray.clear()
+        compare(rules.trayService(null, "wechat", ""), "")
+        compare(rules.trayService(tray, "wechat", ""), "")
+        tray.append({itemType: "Plasmoid", itemId: "wechat", ItemIsMenu: false, DataEngineSource: "widget"})
+        tray.append({itemType: "StatusNotifier", itemId: "wechat", ItemIsMenu: true, DataEngineSource: "menu"})
+        compare(rules.trayService(tray, "wechat", ""), "")
+        tray.append({itemType: "StatusNotifier", itemId: "wechat", ItemIsMenu: false, DataEngineSource: "app"})
+        compare(rules.trayService(tray, "wechat-universal.desktop", "微信"), "app")
+        tray.append({itemType: "StatusNotifier", itemId: "wechat", ItemIsMenu: false, DataEngineSource: "other"})
+        compare(rules.trayService(tray, "wechat", "微信"), "")
+        tray.remove(2)
+        compare(rules.trayService(tray, "wechat", "微信"), "other")
     }
 }

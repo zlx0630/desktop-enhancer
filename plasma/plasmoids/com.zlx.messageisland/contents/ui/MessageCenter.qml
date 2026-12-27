@@ -21,12 +21,15 @@ Material.LiquidGlass {
     required property var history
     // 未读计数与时钟使用同一个历史模型
     readonly property int unread: history.unreadNotificationsCount
+    // 与时钟和活动任务使用同一屏幕的壁纸色，深色玻璃上的小标记适当提亮。
+    readonly property color accent: selectionColor(1, Kirigami.Theme.highlightColor)
+    readonly property color marker: Qt.tint(accent, "#80ffffff")
     // 以通知编号记录当前展开项，防止插入新消息后展开错行
     property var expandedId: null
-    // 全部已读后共用一个退场时钟，单位为毫秒
-    property real exitTime: 0
-    // 卡片滑出后，整个面板向顶部收起
-    readonly property real collapse: Math.max(0, (exitTime - 310) / 180)
+    // 全部已读后共用一个退场进度，0 表示未开始，1 表示已收起
+    property real exitProgress: 0
+    // 卡片错开滑出，最后 36% 的时间收起整个弹窗
+    readonly property real collapse: Math.max(0, 1 - (1 - exitProgress) / 0.36)
     // 弹窗完全展开时提交一次圆角模糊，退场时恢复原背景
     blurWindow: true
     settled: opened && reveal === 1 && collapse === 0
@@ -48,7 +51,7 @@ Material.LiquidGlass {
     width: 432
     height: 68 + Math.min(470, Math.max(94, list.contentHeight))
     radius: 24
-    Behavior on density { NumberAnimation { duration: 130 } }
+    Behavior on density { NumberAnimation { duration: Kirigami.Units.shortDuration } }
     enabled: !exitAnimation.running
     opacity: reveal * (1 - collapse)
     transformOrigin: Item.Top
@@ -64,7 +67,7 @@ Material.LiquidGlass {
             exitAnimation.stop()
             expandedId = null
         } else {
-            exitTime = 0
+            exitProgress = 0
             enterAnimation.restart()
             forceActiveFocus()
         }
@@ -75,16 +78,16 @@ Material.LiquidGlass {
         property: "reveal"
         from: 0
         to: 1
-        duration: 210
+        duration: Math.round(Kirigami.Units.shortDuration * 1.5)
         easing.type: Easing.OutCubic
     }
     NumberAnimation {
         id: exitAnimation
         target: center
-        property: "exitTime"
+        property: "exitProgress"
         from: 0
-        to: 490
-        duration: 490
+        to: 1
+        duration: Math.round(Kirigami.Units.shortDuration * 3.5)
         onFinished: center.dismiss()
     }
 
@@ -105,7 +108,8 @@ Material.LiquidGlass {
     }
 
     /**
-     * 在关闭弹窗前保存通知索引和默认动作，已超时的通知按应用窗口跳转。
+     * 从历史模型打开消息，已过期的通知通过已有窗口或托盘唤醒应用。
+     * @param item 当前卡片的代理行，原始通知已移除时忽略本次点击
      */
     function openMessage(item) {
         // 1. 使用通知编号定位原始行，不能直接使用过滤后的列表行号。
@@ -118,13 +122,10 @@ Material.LiquidGlass {
             if (history.data(idx, NM.Notifications.IdRole) !== key) continue
             // 2. 先记录已读。关闭列表后代理行会立即销毁，后续只使用原始模型。
             history.setData(idx, true, NM.Notifications.ReadRole)
-            const activated = adapter.activateWindow(entry, name)
-            if (canOpen) {
-                if (!activated) dismiss()
-                history.invokeDefaultAction(idx, NM.Notifications.Close)
-            } else if (!activated) {
-                expandedId = expandedId === key ? null : key
-            }
+            const activated = adapter.openApplication(entry, name,
+                canOpen ? () => history.invokeDefaultAction(idx, NM.Notifications.Close) : null)
+            // 3. 找不到可唤醒的应用时保留卡片，仍能阅读完整正文。
+            if (!activated) expandedId = expandedId === key ? null : key
             return
         }
     }
@@ -144,13 +145,13 @@ Material.LiquidGlass {
         height: 21
         width: Math.max(23, countLabel.implicitWidth + 13)
         radius: 11
-        color: "#5540ae8a"
+        color: Qt.alpha(center.accent, 0.78)
         visible: center.unread > 0
         Material.GlassText {
             id: countLabel
             anchors.centerIn: parent
             text: center.unread
-            color: "#c4ffe7"
+            color: "white"
             font.pixelSize: 13
         }
     }
@@ -161,14 +162,14 @@ Material.LiquidGlass {
         width: allLabel.implicitWidth + 26
         height: 30
         radius: 15
-        color: allHit.pressed ? "#506ad6af" : allHit.containsMouse ? "#356ad6af" : "#186ad6af"
+        color: Qt.alpha(center.accent, allHit.pressed ? 0.76 : allHit.containsMouse ? 0.58 : 0.32)
         visible: center.unread > 0
         Material.GlassText {
             id: allLabel
             anchors.centerIn: parent
             text: qsTr("全部已读")
             font.pixelSize: 14
-            color: "#aff5da"
+            color: "white"
         }
         MouseArea {
             id: allHit
@@ -213,17 +214,17 @@ Material.LiquidGlass {
             readonly property var timestamp: model.updated || model.created
             readonly property bool unread: rules.unread(model.read, timestamp, center.history.lastRead)
             readonly property bool expanded: center.expandedId === model.notificationId
-            // 按当前可见位置从上至下错开退场，滚动到历史深处也无需额外等待
-            readonly property real delay: Math.min(150, Math.max(0, y - list.contentY) * 0.46)
-            // 每张卡片用 210 毫秒向右滑出并淡去
-            readonly property real slide: Math.max(0, Math.min(1, (center.exitTime - delay) / 210))
+            // 只按可见位置错开退场，最下方卡片在总时长的 30% 以内开始移动
+            readonly property real delay: Math.min(0.30, Math.max(0, y - list.contentY) / 1000)
+            // 每张卡片的滑出时长与弹窗入场一致
+            readonly property real slide: Math.max(0, Math.min(1, (center.exitProgress - delay) * 3.5 / 1.5))
             transform: Translate { x: card.width * 0.56 * card.slide * card.slide }
             opacity: 1 - slide * slide
             width: list.width
             height: copy.height + 24
             radius: 16
             // 展开阅读时保留本屏主色，指针从正文移到展开按钮时保持同一片高光。
-            color: expanded ? selectionColor(1, "#2179d8c4") : (hit.containsMouse || expandHit.containsMouse) ? "#19ffffff" : "#0effffff"
+            color: expanded ? center.accent : (hit.containsMouse || expandHit.containsMouse) ? Qt.alpha(center.marker, 0.15) : "#0effffff"
             scale: hit.pressed ? 0.982 : 1
             Behavior on scale { NumberAnimation { duration: Kirigami.Units.shortDuration; easing.type: Easing.OutCubic } }
             Kirigami.Icon {
@@ -272,7 +273,7 @@ Material.LiquidGlass {
                         height: 7
                         width: 7
                         radius: 4
-                        color: "#83f1c7"
+                        color: center.marker
                     }
                 }
                 Material.GlassText {
@@ -328,7 +329,7 @@ Material.LiquidGlass {
                     source: "go-down-symbolic"
                     isMask: true
                     rotation: card.expanded ? 180 : 0
-                    color: expandHit.containsMouse ? "#aff5da" : "#d8e1ed"
+                    color: expandHit.containsMouse ? center.marker : "#d8e1ed"
                     Behavior on rotation {
                         NumberAnimation { duration: Kirigami.Units.shortDuration; easing.type: Easing.OutCubic }
                     }

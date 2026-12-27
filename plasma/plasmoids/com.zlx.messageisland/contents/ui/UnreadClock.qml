@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import "../../../../../desktop-enhancer/glass" as Material
 import QtQuick.Controls as Controls
+import org.kde.kirigami as Kirigami
 
 Item {
     id: status
@@ -25,10 +26,12 @@ Item {
         anchors.centerIn: parent
         visible: !status.preview.glassFace && status.available && !!status.anchorItem?.visible && opacity > 0
         opacity: status.visible && status.unread > 0 ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: 260; easing.type: Easing.InOutSine } }
+        Behavior on opacity {
+            NumberAnimation { duration: Math.round(Kirigami.Units.shortDuration * 1.5); easing.type: Easing.InOutSine }
+        }
         width: status.width
         height: status.height
-        tint: "#8a146049"
+        tint: Qt.alpha(selectionColor(1, Kirigami.Theme.highlightColor), 0.54)
         z: -0.5
     }
     // 中键随时查看未读列表，无未读时左键仍由原日历处理。

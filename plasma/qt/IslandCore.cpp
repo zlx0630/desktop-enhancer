@@ -54,6 +54,39 @@ public:
     }
 
     /**
+     * 从当前 Plasma 托盘读取唤醒目标，包含折叠区，不创建额外的托盘监听。
+     * @param model 通知组件所属托盘的完整模型
+     * @param entry 通知中的桌面应用标识
+     * @param name 通知中的应用名称
+     * @return 唯一匹配项的原生服务地址，模型不兼容或无法确定目标时返回空串
+     */
+    Q_INVOKABLE QString trayService(QAbstractItemModel *model, const QString &entry, const QString &name) const {
+        // 1. 按名称查找 Plasma 的私有角色，升级后缺少关键字段时保留阅读入口。
+        if (!model || (entry.isEmpty() && name.isEmpty())) return {};
+        const auto roles = model->roleNames();
+        const auto type = roles.key("itemType", -1);
+        const auto service = roles.key("DataEngineSource", -1);
+        const auto menu = roles.key("ItemIsMenu", -1);
+        const auto id = roles.key("itemId", -1);
+        const auto label = roles.key("name", -1);
+        if (type < 0 || service < 0 || menu < 0 || id < 0) return {};
+
+        // 2. 跳过系统小组件和只能打开菜单的图标，不读取提示内容。
+        std::vector<island::TrayItem> items;
+        const int count = model->rowCount();
+        items.reserve(count);
+        for (int row = 0; row < count; ++row) {
+            const auto idx = model->index(row, 0);
+            if (idx.data(type).toString() != QStringLiteral("StatusNotifier") || idx.data(menu).toBool()) continue;
+            const auto title = label < 0 ? QString() : idx.data(label).toString();
+            items.push_back({row, rust::String(idx.data(id).toString().toStdString()), rust::String(title.toStdString())});
+        }
+        // 3. 服务地址只从选中的原生模型行取得，通知本身不能指定调用目标。
+        const int row = island::select_tray(entry.toStdString(), name.toStdString(), {items.data(), items.size()});
+        return row < 0 ? QString() : model->index(row, 0).data(service).toString();
+    }
+
+    /**
      * @param flags 由原生通知提供的消息类别、交互和免打扰标志
      * @return 是否允许灵动岛接管
      */

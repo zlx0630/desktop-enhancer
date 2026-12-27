@@ -17,6 +17,16 @@ mod ffi {
         activated_ms: i64,
     }
 
+    /// 可通过左键唤醒的原生托盘项。服务地址始终留在 Plasma 模型中。
+    struct TrayItem {
+        /// 当前托盘模型中的原始行号。
+        row: i32,
+        /// 应用注册的托盘标识，可能与桌面文件名不同。
+        app_id: String,
+        /// 托盘应用名称，不使用通知正文或工具提示。
+        app_name: String,
+    }
+
     /// 需要由 Plasma 原生通知窗口处理的特征。
     struct Notice {
         /// 仅普通消息允许替换原生弹窗。
@@ -37,6 +47,7 @@ mod ffi {
         fn plain(input: &str) -> String;
         fn eligible(notice: &Notice) -> bool;
         fn select_window(entry: &str, name: &str, candidates: &[Candidate]) -> i32;
+        fn select_tray(entry: &str, name: &str, items: &[TrayItem]) -> i32;
         fn unread(read: bool, timestamp_ms: i64, last_read_ms: i64) -> bool;
         fn next_count(count: i32, previous: &str, incoming: &str, same_id: bool) -> i32;
         fn scroll_ms(overflow: i32) -> i32;
@@ -99,6 +110,59 @@ fn normalized(value: &str) -> String {
     id
 }
 
+/// 只合并已知的应用别名，保留其他程序的完整标识，避免误选同名前缀的辅助窗口。
+/// @param id 已规范化的标识或应用名称。
+/// @return 用于比较的应用标识，不改变桌面文件和进程。
+fn application(id: &str) -> &str {
+    match id {
+        "微信" | "weixin" | "com.tencent.wechat" | "com.tencent.weixin" | "wechat-universal" => {
+            "wechat"
+        }
+        "飞书" | "com.bytedance.feishu" | "lark" => "feishu",
+        "org.telegram" | "org.telegram.desktop" | "telegramdesktop" => "telegram",
+        "com.qq.qq" | "linuxqq" => "qq",
+        // 飞书的托盘标识末尾是实例编号，只接受非空的十进制后缀。
+        _ if id
+            .strip_prefix("lark_status_icon_")
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) =>
+        {
+            "feishu"
+        }
+        _ => id,
+    }
+}
+
+/// 身份匹配的优先级从低到高，排在窗口的关注和焦点状态之前。
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum AppMatch {
+    Name,
+    Alias,
+    Exact,
+}
+
+/// 先匹配通知指明的桌面标识，再尝试别名和应用名。窗口和托盘共享优先级。
+/// @param entry 规范化后的通知桌面标识。
+/// @param name 规范化后的通知应用名。
+/// @param id 候选的原始应用标识。
+/// @param label 候选的应用名。
+/// @return 当前候选的最高匹配等级，未匹配返回 None。
+fn match_app(entry: &str, name: &str, id: &str, label: &str) -> Option<AppMatch> {
+    // 1. 优先使用完整标识，让同时运行的不同发行版各自接收通知。
+    let id = normalized(id);
+    let key = if entry.is_empty() { name } else { entry };
+    if !key.is_empty() && key == id {
+        return Some(AppMatch::Exact);
+    }
+    if !key.is_empty() && application(key) == application(&id) {
+        return Some(AppMatch::Alias);
+    }
+    // 2. 部分程序只提供显示名，禁止空值和子串命中。
+    if !name.is_empty() && (application(name) == application(&id) || name == normalized(label)) {
+        return Some(AppMatch::Name);
+    }
+    None
+}
+
 /// 从所有桌面和屏幕中选取应用窗口。
 /// @param entry 通知声明的桌面文件标识。
 /// @param name 应用名，缺少桌面标识时用于精确回退。
@@ -109,18 +173,47 @@ fn select_window(entry: &str, name: &str, candidates: &[ffi::Candidate]) -> i32 
     let entry = normalized(entry);
     let name = normalized(name);
     let mut best = -1;
-    let mut best_rank = (false, false, false, 0);
+    let mut best_rank = (AppMatch::Name, false, false, 0);
     for window in candidates {
-        let id = normalized(&window.app_id);
-        let exact = !entry.is_empty() && entry == id;
-        if !exact && (name.is_empty() || (name != id && name != normalized(&window.app_name))) {
+        let Some(identity) = match_app(&entry, &name, &window.app_id, &window.app_name) else {
             continue;
-        }
+        };
         // 2. 同一应用优先需要关注的窗口，再看焦点。并列保留最近使用的一项。
-        let rank = (exact, window.attention, window.active, window.activated_ms);
+        let rank = (
+            identity,
+            window.attention,
+            window.active,
+            window.activated_ms,
+        );
         if best < 0 || rank > best_rank {
             best = window.row;
             best_rank = rank;
+        }
+    }
+    best
+}
+
+/// 应用只留在托盘时选择唯一的唤醒目标，多个账号并列时保留消息供阅读。
+/// @param entry 通知桌面标识。
+/// @param name 通知应用名。
+/// @param items 本次点击时可激活的托盘项。
+/// @return 最佳匹配的原始行号，找不到或无法区分时返回 -1。
+fn select_tray(entry: &str, name: &str, items: &[ffi::TrayItem]) -> i32 {
+    // 1. 按窗口的同一套规则比较托盘项。
+    let entry = normalized(entry);
+    let name = normalized(name);
+    let mut best = -1;
+    let mut best_rank = None;
+    for item in items {
+        let Some(rank) = match_app(&entry, &name, &item.app_id, &item.app_name) else {
+            continue;
+        };
+        // 2. 同分时放弃猜测，后续若出现更精确的标识仍可重新选定。
+        if Some(rank) > best_rank {
+            best = item.row;
+            best_rank = Some(rank);
+        } else if Some(rank) == best_rank {
+            best = -1;
         }
     }
     best
