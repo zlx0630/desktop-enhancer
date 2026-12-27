@@ -2,13 +2,15 @@
 
 ## 流光 · 竖排
 
-将 [zlx-glass](zlx-glass) 复制到 `~/.local/share/fcitx5/themes/`，将 `~/.config/fcitx5/conf/classicui.conf` 的 `Theme` 和 `DarkTheme` 都设为 `zlx-glass`。候选字和菜单设为 `Font="MiSans Medium, 12"` 和 `MenuFont="MiSans Medium, 12"`，托盘设为 `TrayFont="MiSans Medium, 11"`。逗号让 Pango 把 Medium 识别为字体家族名称的一部分，避免按数值字重选到 Semibold。保留原有的竖排和快捷键配置。修改后只需重载 ClassicUI。
+将 [zlx-glass](zlx-glass) 复制到 `~/.local/share/fcitx5/themes/`，将 `~/.config/fcitx5/conf/classicui.conf` 的 `Theme` 和 `DarkTheme` 都设为 `zlx-glass`。候选字和菜单设为 `Font="HarmonyOS Sans SC Medium, 12"` 和 `MenuFont="HarmonyOS Sans SC Medium, 12"`，托盘设为 `TrayFont="HarmonyOS Sans SC Medium, 11"`。此处使用已安装的鸿蒙黑体简体中文版，逗号前的完整名称用于匹配 Medium 字形。保留原有的竖排和快捷键配置。修改后只需重载 ClassicUI。
 
 ```sh
 qdbus6 org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1.ReloadAddonConfig classicui
 ```
 
-主题为独立候选窗申请圆角模糊，四边各留 16 像素阴影。插电时，[KWin 特效](../../glass/optics/Optics.cpp) 识别 Wayland 输入面板和 Fcitx 的 XWayland 候选窗。候选条直接使用与 Alt+Tab 相同的本屏选中底色。取色器在发布前统一限制亮度，候选条使用白字，并在抗锯齿边缘略微加实笔画。其余候选字仍按局部背景调整。电池供电、特效停用以及 Qt、GTK 由应用自行绘制候选框时，保留原主题。此主题不修改输入法协议、Rime 词库或按键。
+主题为独立候选窗申请圆角模糊，四边各留 16 像素阴影。[KWin 特效](../../glass/optics/Optics.cpp) 识别 Wayland 输入面板和 Fcitx 的 XWayland 候选窗。候选条直接使用与 Alt+Tab 相同的本屏选中底色。取色器在发布前统一限制亮度，候选条使用白字，并在抗锯齿边缘略微加实笔画。未选中行的序号和文字共用该行的背景采样结果，避免明暗交界切开笔画。特效停用或 Qt、GTK 由应用自行绘制候选框时，保留原主题。此主题不修改输入法协议、Rime 词库或按键。
+
+当前竖排主题在模糊区域上下各留 5 个逻辑像素。鸿蒙黑体 Medium 12 磅的实测行距约为 31 个逻辑像素。着色器据此估算行数，再按实际内容高度均分。调整字号或边距后，应在明暗交界处复测首尾两行的字色。
 
 [前景着色器](../../glass/optics/ink.frag) 根据 `highlight.png` 的预乘颜色识别选中条。不透明笔画盖住底色时，着色器在同一行距玻璃左边缘 16 个逻辑像素处检查选中条。普通候选字即使是纯白，也会在浅色页面上转为深色，并保留抗锯齿边缘。这个取样位置依赖竖排、整行高亮和左侧留白。调整主题边距时，需确认取样处仍在标记与序号之间。右下角的两个翻页按钮仍按图标处理。
 

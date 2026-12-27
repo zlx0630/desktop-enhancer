@@ -115,6 +115,27 @@ vec4 candidateSubpixelInk(vec4 ink, vec4 margin, bool selected) {
     return ink;
 }
 
+/**
+ * 为流光竖排候选的序号和正文取同一个背景色，避免明暗交界穿过笔画。
+ * @param y 相对模糊区域顶部的逻辑纵坐标
+ * @return 行中心文字区的背景色，仍在本次输出的参考白空间内
+ */
+vec3 candidateBackdrop(float y) {
+    // 1. 内容边距 21 减去阴影 16，上下各留 5。12 磅鸿蒙黑体加行距约 31，按实际高度均分以消除取整误差。
+    float height = max(1.0, extent.y - 10.0);
+    float rows = max(1.0, floor(height / 31.0 + 0.5));
+    float pitch = height / rows;
+    float row = clamp(floor((y - 5.0) / pitch), 0.0, rows - 1.0);
+    float center = 5.0 + (row + 0.5) * pitch;
+    // 2. 从序号到候选文字取三点，避开右侧翻页键和长行末尾的空白。
+    float left = min(23.0, extent.x * 0.5);
+    float right = clamp(extent.x - 50.0, left, 114.0);
+    vec2 uv = vec2(0.5 * (left + right) * sampleScale.x, 1.0 - center * sampleScale.y);
+    vec2 delta = vec2(0.5 * (right - left) * sampleScale.x, 0.0);
+    return 0.25 * (textureLod(backdrop, uv - delta, 0.0).rgb + 2.0 * textureLod(backdrop, uv, 0.0).rgb
+                   + textureLod(backdrop, uv + delta, 0.0).rgb);
+}
+
 vec4 adapt(vec4 ink, vec2 pixel) {
     // 1. 只处理玻璃内部的字形和单色符号，窗口缩略图保持原始画面。
     // 普通字形最淡的边缘也要同步换色。候选窗单独沿用主题的透明度阈值。
@@ -169,7 +190,9 @@ vec4 adapt(vec4 ink, vec2 pixel) {
     if (coverage <= 0.0) return ink;
 
     // 4. 托盘高亮和文字已合在同一层。取笔画四周的最低覆盖率，区分透明留白、半透明底色和实色选中块。
-    vec3 under = sectionCount == 0 ? texture(backdrop, uv).rgb : vec3(0.0);
+    vec3 under = vec3(0.0);
+    if (candidateText) under = candidateBackdrop(pixel.y);
+    else if (sectionCount == 0) under = texture(backdrop, uv).rgb;
     // 同一段文字按整段的背景选色，避免一个字跨过亮度分界时被切成黑白两半。
     for (int i = 0; i < sectionCount; ++i) {
         vec4 section = sections[i];
@@ -185,13 +208,21 @@ vec4 adapt(vec4 ink, vec2 pixel) {
     // 玻璃上的深字采用炭灰，保留候选窗已经校准的深色。
     vec3 darkText = inputBase > 0.0 ? vec3(0.048, 0.054, 0.067) : vec3(0.094, 0.106, 0.133);
     vec3 dark = darkText * ink.a + 0.36 * (ink.rgb - floorValue);
+    float stroke = ink.a;
     if (solidSelections) {
         vec4 tl = textureOffset(sampler, texcoord0, ivec2(-5, -6));
         vec4 tr = textureOffset(sampler, texcoord0, ivec2(5, -6));
         vec4 bl = textureOffset(sampler, texcoord0, ivec2(-5, 6));
         vec4 br = textureOffset(sampler, texcoord0, ivec2(5, 6));
-        // 半透明的平涂区域及其边缘保持原色，避免给高亮条描出一圈深框。
-        if (ink.a < 0.995 && (ink == tl || ink == tr || ink == bl || ink == br)) return ink;
+        // “年”的两横也可能相隔 6 像素，“日”的拐角会同时覆盖横纵邻居。高亮底色还需填满同侧的方角。
+        if (ink.a < 0.995 && (ink == tl || ink == tr || ink == bl || ink == br)) {
+            bool topMatch = ink == tl || ink == tr;
+            bool leftMatch = topMatch ? ink == tl : ink == bl;
+            vec2 d = vec2(leftMatch ? -2.0 : 2.0, topMatch ? -2.0 : 2.0) / vec2(textureSize(sampler, 0));
+            if (ink == textureLod(sampler, texcoord0 + d, 0.0)
+                && ink == textureLod(sampler, texcoord0 + vec2(d.x, 0.0), 0.0)
+                && ink == textureLod(sampler, texcoord0 + vec2(0.0, d.y), 0.0)) return ink;
+        }
         vec4 top = min(tl, tr);
         vec4 bottom = min(bl, br);
         vec4 corners = min(top, bottom);
@@ -208,7 +239,7 @@ vec4 adapt(vec4 ink, vec2 pixel) {
                 // 至少两处留白的不透明度一致才合入高亮。底色已经预乘，反色只替换上面的笔画。
                 if (ink.a <= tint.a) return ink;
                 under = under * (1.0 - tint.a) + referenceWhite * tint.rgb;
-                float stroke = (ink.a - tint.a) / (1.0 - tint.a);
+                stroke = (ink.a - tint.a) / (1.0 - tint.a);
                 dark = mix(tint.rgb, darkText, stroke);
             }
         }
@@ -221,8 +252,10 @@ vec4 adapt(vec4 ink, vec2 pixel) {
                          textureOffset(sampler, texcoord0, ivec2(-1, 0)).a >= 0.97 ||
                          textureOffset(sampler, texcoord0, ivec2(0, 1)).a >= 0.97 ||
                          textureOffset(sampler, texcoord0, ivec2(0, -1)).a >= 0.97)) return ink;
-        // 只替换预乘颜色，保留原始抗锯齿的透明度，避免细笔画边缘被加深。
-        ink.rgb = mix(ink.rgb, dark, coverage);
+        // 只给中性深字加实抗锯齿边缘。按笔画覆盖率混合预乘颜色和透明度，不向周围像素扩散。
+        float weight = 0.38 * stroke * (1.0 - smoothstep(0.04, 0.14, chroma));
+        vec4 target = mix(vec4(dark, ink.a), vec4(darkText, 1.0), weight);
+        ink = mix(ink, target, coverage);
     }
     return ink;
 }
