@@ -26,6 +26,112 @@ namespace ShapeCorners::TileCorners
     inline bool isGap(qreal gap) { return gap >= -tolerance && gap <= 8.0 + tolerance; }
 
     /**
+     * 按左右上下排列，对应着色器四个分量。接缝位置使用各自窗口的逻辑坐标。
+     */
+    enum Side : int { Left, Right, Top, Bottom };
+
+    /**
+     * 浮窗拖动至相距 40 个逻辑像素内开始响应。
+     */
+    constexpr qreal approachDistance = 40.0;
+
+    struct Contact {
+        /**
+         * 边序号、公共区间起止及间距。空区间表示没有公共边。
+         */
+        int side = Left;
+        float start = 0, end = 0;
+        qreal gap = 0;
+        bool operator==(const Contact &) const = default;
+        /// @return 是否有可绘制的公共区间
+        bool valid() const { return end > start; }
+
+        /**
+         * @param frame 窗口在屏幕上的逻辑坐标
+         * @return 共同边内侧三个逻辑像素的重绘区，空边无需重绘
+         */
+        QRectF strip(const QRectF &frame) const
+        {
+            if (!valid()) return {};
+            if (side < Top) {
+                return {side == Left ? frame.left() : frame.right() - 3, frame.top() + start, 3, end - start};
+            }
+            return {frame.left() + start, side == Top ? frame.top() : frame.bottom() - 3, end - start, 3};
+        }
+    };
+
+    /**
+     * @param a 本窗
+     * @param b 同屏邻窗
+     * @param limit 两条边的最大间距，单位为逻辑像素
+     * @return 本窗朝向邻窗的公共边，排除仅在角尖接触或大面积重叠的窗口
+     */
+    inline Contact sharedEdge(const QRectF &a, const QRectF &b, qreal limit = 8.0 + tolerance)
+    {
+        // 1. 只在边的投影真正重叠时判断垂直于它的间距，避免对角窗也被点亮。
+        const qreal gaps[] = {a.left() - b.right(), b.left() - a.right(), a.top() - b.bottom(), b.top() - a.bottom()};
+        for (int side = Left; side <= Bottom; ++side) {
+            if (gaps[side] < -tolerance || gaps[side] > limit) continue;
+            const qreal origin = side < Top ? a.top() : a.left();
+            const qreal from = std::max(origin, side < Top ? b.top() : b.left());
+            const qreal to = side < Top ? std::min(a.bottom(), b.bottom()) : std::min(a.right(), b.right());
+            // 2. 保留两扇窗实际重合的区间，T 形焦点切换时只亮起相对的那半截。
+            if (to - from > tolerance) return {side, float(from - origin), float(to - origin), gaps[side]};
+        }
+        return {};
+    }
+
+    /**
+     * 每边保存公共区间的两端。长窗邻接多个连续分区时合并小缝，空缺的大段不补光。
+     */
+    struct Seams {
+        QVector4D start, end;
+        bool operator==(const Seams &) const = default;
+
+        /**
+         * @param edge 当前窗口朝向一扇平铺邻窗的边，非相邻窗口可传空边
+         */
+        void add(Contact edge)
+        {
+            if (!edge.valid()) return;
+            // 在同一条边上遇到不连续的分区时优先保留较长段，不让空白区域产生假接缝。
+            const int i = edge.side;
+            if (end[i] > 0 && edge.start <= end[i] + 8 + tolerance && start[i] <= edge.end + 8 + tolerance) {
+                start[i] = std::min(start[i], edge.start);
+                end[i] = std::max(end[i], edge.end);
+            } else if (edge.end - edge.start > end[i] - start[i] ||
+                       (edge.end - edge.start == end[i] - start[i] && edge.start < start[i])) {
+                start[i] = edge.start;
+                end[i] = edge.end;
+            }
+        }
+    };
+
+    /**
+     * 拖动时按四个角到公共边的距离收拢，原生分屏的交点始终优先。
+     * @param amount 四角现有的收拢比例，遇到多个邻窗取较强者
+     * @param frame 本窗的逻辑坐标
+     * @param edge 拖动中的公共边，空边不改变已有结果
+     */
+    inline void approach(QVector4D &amount, const QRectF &frame, Contact edge)
+    {
+        if (!edge.valid()) return;
+        // 1. 正向距离从 40 到 8 像素平滑收拢，接近吸附时不改变窗口位置。
+        const auto smooth = [](qreal t) {
+            t = std::clamp(t, 0.0, 1.0);
+            return float(t * t * (3 - 2 * t));
+        };
+        const float weight = smooth((approachDistance - edge.gap) / (approachDistance - 8))
+                           * smooth((edge.end - edge.start) / approachDistance);
+        // 2. 错位的两窗只响应靠近公共区间的端点，沿边拖动时连续衰减。
+        const int first = edge.side < Top ? edge.side : (edge.side - Top) * 2;
+        const int last = first + (edge.side < Top ? 2 : 1);
+        const qreal length = edge.side < Top ? frame.height() : frame.width();
+        amount[first] = std::max(amount[first], weight * smooth(1 - edge.start / approachDistance));
+        amount[last] = std::max(amount[last], weight * smooth(1 - (length - edge.end) / approachDistance));
+    }
+
+    /**
      * 计算当前分区朝向相邻分区的角，只记录分隔缝真正到达的端点。
      * @param a 当前窗口的逻辑坐标
      * @param b 同屏可见的其他平铺窗口，允许跨行、跨列和非等宽布局
@@ -60,6 +166,10 @@ namespace ShapeCorners::TileCorners
     /// 每扇窗口的相邻角及其中实际形成 T 形、十字的角。
     struct Layout {
         unsigned edges = 0, tees = 0, crosses = 0;
+        /**
+         * 拖动中的浮窗及邻窗各自的四角收拢比例，松手后归零。
+         */
+        QVector4D proximity{};
         bool operator==(const Layout &) const = default;
     };
 
@@ -152,22 +262,27 @@ namespace ShapeCorners::TileCorners
             if (next == mask && (!running() || length.count() > 0)) return 0;
             if (running()) update(now);
             const unsigned changed = (mask.edges ^ next.edges) | (mask.tees ^ next.tees) | (mask.crosses ^ next.crosses);
+            const auto previous = mask.proximity;
             mask = next;
             // 2. 重定向时仍在过渡的角可能与新变化的端点不同。
             start = current;
             started = now;
             damage = 0;
+            unsigned moved = 0;
             for (int i = 0; i < 4; ++i) {
                 const unsigned bit = 1U << i;
-                end[i].inner = (next.edges & bit) ? 1.0F : 0.0F;
+                end[i].inner = (next.edges & bit) ? 1.0F : next.proximity[i];
                 if (next.crosses & bit) end[i].extra = junctionRadiusLimit - seamRadius;
                 else if (next.tees & bit) end[i].extra = teeRadiusLimit - seamRadius;
                 else end[i].extra = 0;
+                // 3. 连续移动时直接跟随距离，避免高刷屏每帧重启动画。松手时从当前值回落。
+                if (previous[i] != next.proximity[i]) moved |= bit;
+                if (next.proximity[i] > 0 && !(next.edges & bit)) current[i] = start[i] = end[i];
                 if (start[i] != end[i]) damage |= bit;
             }
             duration = damage && length.count() > 0 ? length : Milliseconds::zero();
             if (!running()) current = end;
-            return damage | changed;
+            return damage | changed | moved;
         }
 
         /**

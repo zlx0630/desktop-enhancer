@@ -34,12 +34,27 @@
 
  #ifdef QT_DEBUG
  #include <QDebug>
-@@ -57,6 +58,21 @@
+@@ -57,6 +58,38 @@
           */
          bool isTiled = false;
 
 +        /// 只有分隔线接触的角参与插值，绘制时不扫描其他窗口。
 +        TileCorners::Transition corners;
++
++        /**
++         * 当前窗口内侧需要提亮的逻辑区间。
++         */
++        TileCorners::Seams seams;
++
++        /**
++         * @param next 分屏相邻区间，移开时清空原来的高光
++         */
++        void setSeams(const TileCorners::Seams &next);
++
++        /**
++         * @param edge 需刷新的公共边，空边不请求绘制
++         */
++        void repaintEdge(TileCorners::Contact edge) const;
 +
 +        /// @param mask 当前同屏邻窗覆盖的角及交点类型
 +        void setInnerCorners(TileCorners::Layout mask);
@@ -47,8 +62,10 @@
 +        /// @param changed 下一帧需刷新的角，零表示该窗口不再请求动画帧
 +        void repaintCorners(unsigned changed) const;
 +
-+        /// @return 只允许当前可见的普通非最大化窗口显示聚焦微光
-+        bool allowsGlint() const;
++        /**
++         * @return 仅允许当前屏幕可见的普通非最大化窗口参与边缘交互
++         */
++        bool allowsEdges() const;
 +
 +        /// 只更新上边缘与两个上角，不额外重绘窗口内容及阴影。
 +        void repaintGlint() const;
@@ -68,17 +85,36 @@
  #include "Config.h"
  #include "WindowConfig.h"
 
-@@ -13,6 +16,58 @@
+@@ -13,6 +16,77 @@
 
  bool ShapeCorners::Window::isActive() const { return KWin::effects->activeWindow() == w; }
 
-+bool ShapeCorners::Window::allowsGlint() const
++bool ShapeCorners::Window::allowsEdges() const
 +{
 +    // 模态框、浮层和托盘菜单可能也会获得焦点，需按实际窗口类型过滤。
-+    return !w->isDeleted() && isActive() && w->isNormalWindow() && !w->isSpecialWindow() &&
++    return !w->isDeleted() && w->screen() && w->window() && w->isOnCurrentDesktop() &&
++           w->isOnCurrentActivity() && w->isNormalWindow() && !w->isSpecialWindow() &&
 +           !w->isDialog() && !w->isPopupWindow() && !w->isSkipSwitcher() && !w->window()->isTransient() &&
 +           !w->isMinimized() && !w->isFullScreen() && !isMaximized &&
 +           w->window()->maximizeMode() == KWin::MaximizeRestore && hasEffect(false);
++}
++
++void ShapeCorners::Window::repaintEdge(TileCorners::Contact edge) const
++{
++    // 将窗口内部区间换算为屏幕窄带，留一像素抗锯齿余量。
++    if (!edge.valid() || w->isDeleted() || !w->isVisible()) return;
++    KWin::effects->addRepaint(KWin::RectF(edge.strip(w->frameGeometry())));
++}
++
++void ShapeCorners::Window::setSeams(const TileCorners::Seams &next)
++{
++    if (next == seams) return;
++    // 同一侧长度可能变短，补画旧区间才能擦除已移走的半边高光。
++    for (int i = 0; i < 4; ++i) {
++        if (seams.start[i] == next.start[i] && seams.end[i] == next.end[i]) continue;
++        repaintEdge({i, std::min(seams.start[i], next.start[i]), std::max(seams.end[i], next.end[i])});
++    }
++    seams = next;
 +}
 +
 +void ShapeCorners::Window::repaintGlint() const
@@ -127,7 +163,7 @@
  bool ShapeCorners::Window::hasEffect(const bool isPainting) const
  {
      if (!w->expandedGeometry().isValid()) {
-@@ -50,7 +105,8 @@
+@@ -50,7 +124,8 @@
      if (isMaximized) {
          return !Config::disableRoundMaximize();
      }
@@ -139,10 +175,34 @@
      return true;
 --- a/src/WindowManager.cpp
 +++ b/src/WindowManager.cpp
-@@ -111,6 +111,10 @@
+@@ -8,6 +8,9 @@
+ #include <memory>
+ #include <ranges>
+ #include <window.h>
++#include <QRegion>
++#include <QHash>
++#include "Effect.h"
+ #include "Config.h"
+ #include "TileChecker.h"
+ #include "Window.h"
+@@ -31,6 +34,9 @@
+     connect(KWin::effects, &KWin::EffectsHandler::showingDesktopChanged, this, &WindowManager::checkTiled);
+     connect(KWin::effects, &KWin::EffectsHandler::windowActivated, this, &WindowManager::checkTiled);
+
++    connect(KWin::effects, &KWin::EffectsHandler::screenLockingChanged, this, &WindowManager::checkTiled);
++    connect(KWin::effects, &KWin::EffectsHandler::hasActiveFullScreenEffectChanged, this, &WindowManager::checkTiled);
++
+     // Add all currently stacked windows
+     for (const auto &kwindow: KWin::effects->stackingOrder()) {
+         addWindow(kwindow);
+@@ -111,6 +117,14 @@
      // Minimizing and desktop membership changes update the tiled state.
      connect(kwindow, &KWin::EffectWindow::minimizedChanged, this, &WindowManager::checkTiled);
      connect(kwindow, &KWin::EffectWindow::windowDesktopsChanged, this, &WindowManager::checkTiled);
++    // 开始和松手时可能没有几何变化，仍需进入或退出接近状态。
++    connect(kwindow, &KWin::EffectWindow::windowStartUserMovedResized, this, &WindowManager::checkTiled);
++    connect(kwindow, &KWin::EffectWindow::windowFinishUserMovedResized, this, &WindowManager::checkTiled);
++    connect(kwindow, &KWin::EffectWindow::windowHiddenChanged, this, &WindowManager::checkTiled);
 +    // 同一位置也可以解除平铺或切换屏幕，仅监听窗口尺寸会残留旧圆角。
 +    connect(kwindow->window(), &KWin::Window::tileChanged, this, &WindowManager::checkTiled);
 +    connect(kwindow->window(), &KWin::Window::outputChanged, this, &WindowManager::checkTiled);
@@ -150,39 +210,86 @@
 
      // Update tiling and maximized state for the new window
      windowResized(kwindow, QRectF());
-@@ -168,9 +172,42 @@
+@@ -168,9 +182,89 @@
      }
  }
 
++/**
++ * 拖动时只比较正在移动的浮窗与同屏邻窗。
++ * @param moving 正在交互移动的浮窗
++ * @return 有响应的角及收拢比例，完全遮挡的邻窗不参与
++ */
++static QHash<ShapeCorners::Window *, QVector4D> dragCorners(ShapeCorners::Window *moving)
++{
++    using namespace ShapeCorners::TileCorners;
++    // 1. 只检查浮窗周围的窄带，按前后次序扣除已被遮挡的部分。
++    const QRectF frame = moving->w->frameGeometry();
++    QRegion exposed(frame.adjusted(-approachDistance, -approachDistance, approachDistance, approachDistance).toAlignedRect());
++    exposed -= frame.toAlignedRect();
++    QHash<ShapeCorners::Window *, QVector4D> result;
++    const auto order = KWin::effects->stackingOrder();
++    for (auto it = order.crbegin(); it != order.crend() && !exposed.isEmpty(); ++it) {
++        auto *w = *it;
++        if (w == moving->w || w->isDeleted() || w->screen() != moving->w->screen() ||
++            !w->isVisible() || w->isHiddenByShowDesktop() || !w->isNormalWindow()) continue;
++        const QRectF other = w->frameGeometry();
++        if (!exposed.intersects(other.toAlignedRect())) continue;
++
++        // 2. 只能沿公共边响应，用户拉伸窗口、拖动分隔线及覆盖邻窗时不改变半径。
++        auto *neighbor = ShapeCorners::WindowManager::instance()->findWindow(w);
++        const auto edge = sharedEdge(other, frame, approachDistance);
++        if (edge.valid() && neighbor && neighbor->allowsEdges() && exposed.intersects(edge.strip(other).toAlignedRect())) {
++            approach(result[neighbor], other, edge);
++            approach(result[moving], frame, sharedEdge(frame, other, approachDistance));
++        }
++        exposed -= other.toAlignedRect();
++    }
++    return result;
++}
++
 +/**
 + * 仅在窗口布局事件中更新相邻关系，普通浮窗不参与两两比较。
 + * @param windows 当前受管窗口，调用前已清除上一次的平铺识别结果
 + */
 +static void updateInnerCorners(const ShapeCorners::WindowList &windows)
 +{
-+    // 1. 以 KWin 原生分区为准，排除碰巧靠近的浮窗、最小化及其他桌面的窗口。
-+    std::vector<ShapeCorners::Window *> tiled;
++    using namespace ShapeCorners;
++    // 1. 平铺保留原交点规则，只有交互移动的浮窗可以触发临时收拢。
++    QHash<Window *, bool> tiled;
++    Window *moving = nullptr;
 +    for (const auto &window : windows | std::views::values) {
 +        auto *w = window->w;
-+        if (!w->isDeleted() && w->isNormalWindow() && w->window()->requestedTile() &&
-+            w->screen() && !w->isMinimized() && !w->isFullScreen() && !window->isMaximized &&
-+            w->window()->maximizeMode() == KWin::MaximizeRestore && window->hasEffect(false)) {
-+            tiled.push_back(window.get());
-+        } else {
-+            window->setInnerCorners({});
++        if (w->isDeleted() || !w->window() || !w->screen() || !w->isNormalWindow()) continue;
++        if (w->window()->requestedTile()) {
++            if (!w->isMinimized() && !w->isFullScreen() && !window->isMaximized &&
++                w->window()->maximizeMode() == KWin::MaximizeRestore && window->hasEffect(false)) {
++                tiled.insert(window.get(), window->allowsEdges());
++            }
++        } else if (w->isUserMove() && window->allowsEdges() && Effect::innerCornerDurationMs() > 0) {
++            moving = window.get();
 +        }
 +    }
 +
-+    // 2. 按同屏邻窗的实际接缝识别交点，移走对角窗时也要恢复原地不动的内角。
-+    for (auto *window : tiled) {
-+        ShapeCorners::TileCorners::Neighbors neighbors;
-+        const auto frame = window->w->frameGeometry();
-+        for (const auto *other : tiled) {
-+            if (other != window && window->w->screen() == other->w->screen()) {
-+                neighbors.add(frame, other->w->frameGeometry());
++    // 2. 将拖动结果与固定分区一次提交，防止静止邻窗在每个几何事件里先展开再收拢。
++    const auto proximity = moving ? dragCorners(moving) : QHash<Window *, QVector4D>();
++    for (const auto &window : windows | std::views::values) {
++        TileCorners::Neighbors neighbors;
++        TileCorners::Seams seams;
++        const auto current = tiled.constFind(window.get());
++        if (current != tiled.cend()) {
++            const auto frame = window->w->frameGeometry();
++            for (auto it = tiled.cbegin(); it != tiled.cend(); ++it) {
++                auto *other = it.key();
++                if (other == window.get() || window->w->screen() != other->w->screen()) continue;
++                const auto adjacent = other->w->frameGeometry();
++                neighbors.add(frame, adjacent);
++                if (current.value() && it.value()) seams.add(TileCorners::sharedEdge(frame, adjacent));
 +            }
 +        }
-+        window->setInnerCorners(neighbors.layout());
++        auto layout = neighbors.layout();
++        layout.proximity = proximity.value(window.get());
++        window->setInnerCorners(layout);
++        window->setSeams(seams);
 +    }
 +}
 +
@@ -195,22 +302,30 @@
      if (!Config::disableRoundTile() && !Config::disableOutlineTile()) {
 --- a/src/Effect.h
 +++ b/src/Effect.h
-@@ -20,6 +20,8 @@
+@@ -20,9 +20,14 @@
  #pragma once
 
  #include <QObject>
 +#include <QPointer>
++#include <QHash>
++#include <QVariantMap>
 +#include <QVector4D>
  #include <chrono>
  #include <effect/offscreeneffect.h>
  #include "Shader.h"
-@@ -40,8 +42,18 @@
++#include "TileCorners.h"
+
+ namespace ShapeCorners
+ {
+@@ -40,8 +45,28 @@
      class Effect final : public KWin::OffscreenEffect
      {
          Q_OBJECT
 +        // 通过 KWin 的特效信息读回运行中版本采用的内角过渡时长，避免误判同名旧插件。
 +        Q_PROPERTY(int innerCornerDurationMs READ innerCornerDurationMs)
 +        Q_PROPERTY(int focusGlintDurationMs READ focusGlintDurationMs)
++        Q_PROPERTY(bool edgeLight READ edgeLight)
++        Q_PROPERTY(int wallpaperOutputs READ wallpaperOutputs)
 +        Q_PROPERTY(int junctionRadiusLimit READ junctionRadiusLimit CONSTANT)
 
      public:
@@ -218,45 +333,101 @@
 +        static int innerCornerDurationMs();
 +        /// @return 当前焦点微光时长，关闭动画或使用旧着色器时为零
 +        int focusGlintDurationMs() const;
++        /**
++         * @return 是否支持并允许绘制分屏接缝
++         */
++        bool edgeLight() const;
++        /**
++         * @return 已收到壁纸颜色的输出数量
++         */
++        int wallpaperOutputs() const { return m_accents.size(); }
 +        /// @return 当前插件允许新增的交点圆角上限，单位为逻辑像素
 +        static int junctionRadiusLimit();
          /**
           * @brief Constructs the Effect object.
           */
-@@ -179,6 +191,15 @@
+@@ -164,6 +189,12 @@
+
+     private Q_SLOTS:
+         /**
++         * @param iface 发布颜色的壁纸接口
++         * @param changed 已变化的属性
++         * @param invalid 需要重新读取的属性名
++         */
++        void paletteChanged(const QString &iface, const QVariantMap &changed, const QStringList &invalid);
++        /**
+          * @brief Slot called when a new window is added.
+          * @param kwindow The newly added effect window.
+          */
+@@ -179,6 +210,42 @@
          /// Manages the animation state for window corner effects.
          std::unique_ptr<Animation> m_animation;
 
-+        /// 仅跟踪当前一扇窗口，窗口销毁时自动清空引用。
-+        QPointer<Window> m_glintWindow;
++        /**
++         * 只跟踪当前焦点以及本次传递两端，窗口销毁后弱引用自动失效。
++         */
++        QPointer<Window> m_focused, m_glintWindow, m_source;
++        TileCorners::Contact m_from, m_to;
 +        std::chrono::steady_clock::time_point m_glintStarted;
-+        /// 前三项为聚焦时的主题色，第四项为进度，零表示关闭。
++        /**
++         * 前三项为主题色，第四项为本次聚焦进度。
++         */
 +        QVector4D m_glint;
++        /**
++         * 由 Plasma 按屏幕发布的壁纸色，代次用于丢弃换图前的异步回复。
++         */
++        QHash<QString, QVector4D> m_accents;
++        quint64 m_generation = 0;
 +
-+        /// @param next 新的焦点窗口，空值用于立即结束微光
++        /**
++         * @param next 新的焦点窗口，空值立即停止微光
++         */
 +        void focusGlint(Window *next);
++
++        /**
++         * 重绘正在传递的两条窄带或普通窗口上沿。
++         */
++        void repaintGlint() const;
++
++        /**
++         * 异步读取逐屏壁纸色，服务未就绪时沿用主题色。
++         */
++        void readPalette();
++
++        /**
++         * @param colors 屏幕名到色值的 JSON 映射，无效或缺失的屏幕沿用主题色
++         */
++        void setPalette(const QString &colors);
 +
          void WriteBreezeConfig(bool set_disabled);
      };
  } // namespace ShapeCorners
 --- a/src/Effect.cpp
 +++ b/src/Effect.cpp
-@@ -21,6 +21,8 @@
+@@ -20,7 +20,15 @@
+ #include "Effect.h"
  #include <QDBusConnection>
  #include <QDBusMessage>
++#include <QDBusPendingCallWatcher>
++#include <QDBusPendingReply>
++#include <QDBusServiceWatcher>
++#include <QDBusVariant>
++#include <QJsonDocument>
++#include <QJsonObject>
  #include <QDebug>
 +#include <QGuiApplication>
 +#include <QPalette>
  #include <core/output.h>
  #include <core/renderviewport.h>
  #include <effect/effecthandler.h>
-@@ -37,6 +39,42 @@
+@@ -37,6 +45,121 @@
  #include "Utils.h"
  #endif
 
 +int ShapeCorners::Effect::innerCornerDurationMs()
 +{
 +    // 让布局更新和运行状态查询使用同一动画倍率及开关。
++    if (KWin::effects->isScreenLocked() || KWin::effects->hasActiveFullScreenEffect()) return 0;
 +    return Config::animationDuration() > 0 ? qRound(136.0 * KWin::effects->animationTimeFactor()) : 0;
 +}
 +
@@ -267,19 +438,97 @@
 +
 +int ShapeCorners::Effect::focusGlintDurationMs() const
 +{
-+    return Config::animationDuration() > 0 && m_shaderManager.supportsGlint()
++    return innerCornerDurationMs() > 0 && m_shaderManager.supportsGlint()
 +        ? qRound(420.0 * KWin::effects->animationTimeFactor()) : 0;
++}
++
++namespace
++{
++    const QString plasma = QStringLiteral("org.kde.plasmashell");
++    const QString palettePath = QStringLiteral("/DesktopEnhancer/Wallpaper");
++    const QString paletteInterface = QStringLiteral("com.zlx.Desktop.Wallpaper");
++    const QString properties = QStringLiteral("org.freedesktop.DBus.Properties");
++}
++
++bool ShapeCorners::Effect::edgeLight() const
++{
++    return m_shaderManager.supportsEdges() && !KWin::effects->isScreenLocked() &&
++           !KWin::effects->hasActiveFullScreenEffect();
++}
++
++void ShapeCorners::Effect::readPalette()
++{
++    // 只读已有的 Plasma 服务，合成线程不等待总线或自行访问壁纸文件。
++    auto request = QDBusMessage::createMethodCall(plasma, palettePath, properties, QStringLiteral("Get"));
++    request.setAutoStartService(false);
++    request << paletteInterface << QStringLiteral("Colors");
++    auto *job = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(request), this);
++    connect(job, &QDBusPendingCallWatcher::finished, this, [this, job, generation = ++m_generation] {
++        QDBusPendingReply<QDBusVariant> reply = *job;
++        job->deleteLater();
++        if (generation == m_generation && reply.isValid()) setPalette(reply.value().variant().toString());
++    });
++}
++
++void ShapeCorners::Effect::paletteChanged(const QString &iface, const QVariantMap &changed, const QStringList &invalid)
++{
++    // 属性失效时重新读取，通常直接使用通知里的新值。
++    if (iface != paletteInterface) return;
++    if (changed.contains(QStringLiteral("Colors"))) setPalette(changed.value(QStringLiteral("Colors")).toString());
++    else if (invalid.contains(QStringLiteral("Colors"))) readPalette();
++}
++
++void ShapeCorners::Effect::setPalette(const QString &colors)
++{
++    // 1. 只在换图时转换一次色值，旧请求不能覆盖已经到达的新颜色。
++    ++m_generation;
++    QHash<QString, QVector4D> next;
++    const auto entries = QJsonDocument::fromJson(colors.toUtf8()).object();
++    for (auto it = entries.begin(); it != entries.end(); ++it) {
++        const auto color = QColor::fromString(it.value().toString());
++        if (color.isValid() && color.alpha()) next.insert(it.key(), {color.redF(), color.greenF(), color.blueF(), 0});
++    }
++    if (next == m_accents) return;
++    m_accents.swap(next);
++    // 2. 静止窗口只需更新接缝，普通窗口等下次激活时再取新色。
++    for (const auto &window : m_windowManager->getWindows() | std::views::values) {
++        for (int i = 0; i < 4; ++i) window->repaintEdge({i, window->seams.start[i], window->seams.end[i]});
++    }
++}
++
++void ShapeCorners::Effect::repaintGlint() const
++{
++    // 传递中即使一侧已经销毁，另一侧仍可清掉最后一帧。
++    if (m_source) m_source->repaintEdge(m_from);
++    if (!m_glintWindow) return;
++    if (m_to.valid()) m_glintWindow->repaintEdge(m_to);
++    else m_glintWindow->repaintGlint();
 +}
 +
 +void ShapeCorners::Effect::focusGlint(Window *next)
 +{
-+    // 1. 重复激活不重播，换窗先清理旧窗口的最后一帧。
-+    if (next == m_glintWindow) return;
-+    if (m_glintWindow) m_glintWindow->repaintGlint();
++    // 1. 记录焦点独立于短暂微光，停留数秒再换窗也能从上一扇窗传递。
++    if (next && next == m_focused) return;
++    const auto previous = m_focused;
++    m_focused = next;
++    repaintGlint();
 +    m_glintWindow.clear();
-+    if (!next || !next->allowsGlint() || focusGlintDurationMs() <= 0) return;
++    m_source.clear();
++    m_to = {};
++    if (!next || !next->isActive() || !next->allowsEdges() || focusGlintDurationMs() <= 0) return;
 +
-+    // 2. 部分合成器使用 Qt 默认调色板，聚焦时优先取 KDE 共享配置中的强调色。
++    // 2. 交接只发生在同屏相邻窗口间。其他窗口沿用上边缘的原聚焦微光。
++    if (edgeLight() && previous && previous->allowsEdges() && previous->w->screen() == next->w->screen()) {
++        const auto a = previous->w->frameGeometry();
++        const auto b = next->w->frameGeometry();
++        m_to = TileCorners::sharedEdge(b, a);
++        if (m_to.valid()) {
++            m_source = previous;
++            m_from = TileCorners::sharedEdge(a, b);
++        }
++    }
++
++    // 3. 普通聚焦沿用 KDE 强调色，接缝优先读取对应屏幕的壁纸色。
 +    const auto config = KSharedConfig::openConfig();
 +    const auto fallback = QGuiApplication::palette().color(QPalette::Active, QPalette::Highlight);
 +    const auto highlight = config->group(QStringLiteral("Colors:Selection")).readEntry("BackgroundNormal", fallback);
@@ -287,40 +536,87 @@
 +    m_glint = QVector4D(color.redF(), color.greenF(), color.blueF(), 0);
 +    m_glintStarted = std::chrono::steady_clock::now();
 +    m_glintWindow = next;
-+    next->repaintGlint();
++    repaintGlint();
 +}
 +
  void ShapeCorners::Effect::WriteBreezeConfig(bool set_disabled)
  {
      // Ignore if the last change was less than 10 seconds ago.
-@@ -104,6 +142,7 @@
+@@ -104,8 +227,28 @@
          connect(KWin::effects, &KWin::EffectsHandler::windowActivated, this, [this](KWin::EffectWindow *kwindow) {
              auto *const window = m_windowManager->findWindow(kwindow);
              m_animation->setActiveWindowChanged(window);
 +            focusGlint(window);
          });
-         m_animation->setActiveWindowChanged(m_windowManager->findWindow(KWin::effects->activeWindow()));
+-        m_animation->setActiveWindowChanged(m_windowManager->findWindow(KWin::effects->activeWindow()));
++        m_focused = m_windowManager->findWindow(KWin::effects->activeWindow());
++        m_animation->setActiveWindowChanged(m_focused);
++        // 退出锁屏和概览后不续播旧的边缘光。
++        const auto stop = [this] { focusGlint(nullptr); };
++        connect(KWin::effects, &KWin::EffectsHandler::screenLockingChanged, this, stop);
++        connect(KWin::effects, &KWin::EffectsHandler::hasActiveFullScreenEffectChanged, this, stop);
++
++        // 先订阅再读取，兼容面板晚于 KWin 启动、重新加载和更换壁纸。
++        if (m_shaderManager.supportsEdges()) {
++            auto session = QDBusConnection::sessionBus();
++            session.connect(plasma, palettePath, properties, QStringLiteral("PropertiesChanged"),
++                            this, SLOT(paletteChanged(QString,QVariantMap,QStringList)));
++            auto *watcher = new QDBusServiceWatcher(plasma, session, QDBusServiceWatcher::WatchForOwnerChange, this);
++            connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
++                    [this](const QString &, const QString &, const QString &owner) {
++                setPalette({});
++                if (!owner.isEmpty()) readPalette();
++            });
++            readPalette();
++        }
      }
-@@ -146,6 +185,18 @@
+ }
+
+@@ -128,6 +271,15 @@
+     if (!m_animation) {
+         m_animation = std::make_unique<Animation>();
+     }
++    // 在拖动静止、关闭动画时也立即恢复原角，不等待下一次指针移动。
++    if (m_windowManager && innerCornerDurationMs() <= 0) {
++        focusGlint(nullptr);
++        for (const auto &window : m_windowManager->getWindows() | std::views::values) {
++            auto layout = window->corners.target();
++            layout.proximity = {};
++            window->setInnerCorners(layout);
++        }
++    }
+ }
+
+ #if KWIN_EFFECT_API_VERSION >= 237
+@@ -146,6 +298,27 @@
      // Find the managed window structure.
      auto *window = m_windowManager->findWindow(kwindow);
 
-+    // 只在合成器绘制焦点窗口时推进；关闭动画、最大化或失焦时立即停止。
-+    if (window && window == m_glintWindow) {
++    // 仅在交接两端绘制时推进，同一时钟控制旧侧淡出与新侧亮起。
++    if (window && (window == m_glintWindow || window == m_source)) {
 +        const auto elapsed = std::chrono::steady_clock::now() - m_glintStarted;
 +        const auto ms = focusGlintDurationMs();
-+        if (ms <= 0 || !window->allowsGlint() || elapsed >= std::chrono::milliseconds(ms)) {
-+            focusGlint(nullptr);
++        const bool active = ms > 0 && elapsed < std::chrono::milliseconds(ms) &&
++                            m_glintWindow && m_glintWindow->isActive() && m_glintWindow->allowsEdges();
++        const bool linked = active && m_source && m_source->allowsEdges() &&
++            m_source->w->screen() == m_glintWindow->w->screen() &&
++            TileCorners::sharedEdge(m_glintWindow->w->frameGeometry(), m_source->w->frameGeometry()) == m_to &&
++            TileCorners::sharedEdge(m_source->w->frameGeometry(), m_glintWindow->w->frameGeometry()) == m_from;
++        if (!active || (m_to.valid() && !linked)) {
++            repaintGlint();
++            m_glintWindow.clear();
++            m_source.clear();
 +        } else {
 +            m_glint.setW(std::chrono::duration<float, std::milli>(elapsed).count() / ms);
-+            window->repaintGlint();
++            if (m_to.valid()) window->repaintEdge(window == m_source ? m_from : m_to);
++            else window->repaintGlint();
 +        }
 +    }
 +
      // If the shader is not valid or the window is not managed or doesn't need the effect, fall back to default.
      if (!m_shaderManager.IsValid() || window == nullptr || !window->hasEffect(true)) {
  #if KWIN_EFFECT_API_VERSION >= 237
-@@ -162,6 +213,15 @@
+@@ -162,6 +335,15 @@
 
      // Animate window properties for smooth transitions.
      m_animation->update(*window);
@@ -336,7 +632,7 @@
      if (window->isAnimating) {
          kwindow->addRepaintFull();
      }
-@@ -172,7 +232,8 @@
+@@ -172,7 +354,8 @@
  #if KWIN_PLUGIN_VERSION_NUM < QT_VERSION_CHECK(6, 6, 80)
          // Calculate geometry and corner size.
          const auto geo  = (kwindow->frameGeometry() * kwindow->screen()->scale()).toRect();
@@ -346,16 +642,39 @@
 
          // Create a region for each rounded corner.
  #if KWIN_EFFECT_API_VERSION >= 237
-@@ -280,7 +341,7 @@
+@@ -279,8 +462,29 @@
+     redirect(kwindow);
      // Set the custom shader for the window.
      setShader(kwindow, m_shaderManager.GetShader().get());
-     // Bind the shader with the current window configs and scale.
+-    // Bind the shader with the current window configs and scale.
 -    m_shaderManager.Bind(*window, scale);
-+    m_shaderManager.Bind(*window, scale, window == m_glintWindow ? m_glint : QVector4D());
++    // 1. 正负方向分别对应接收和离开焦点，普通激活不带传递区间。
++    const bool lit = !window->seams.end.isNull() && edgeLight() && window->allowsEdges();
++    const bool glint = window == m_glintWindow || window == m_source;
++    QVector4D transfer;
++    if (glint && m_to.valid()) {
++        const bool from = window == m_source;
++        const auto edge = from ? m_from : m_to;
++        transfer = QVector4D(float(edge.side + 1) * (from ? -1 : 1), edge.start, edge.end, 0);
++    }
++    // 2. 无壁纸服务时使用主题色，不在绘制路径读取配置或等待总线。
++    QVector4D color;
++    if (lit || glint) {
++        color = m_glint;
++        if (lit || transfer.x() != 0) {
++            color = m_accents.value(kwindow->screen()->name(), m_glint);
++            if (color.isNull()) {
++                const auto highlight = QGuiApplication::palette().color(QPalette::Active, QPalette::Highlight);
++                color = QVector4D(highlight.redF(), highlight.greenF(), highlight.blueF(), 0);
++            }
++        }
++        color.setW(glint ? m_glint.w() : 0);
++    }
++    m_shaderManager.Bind(*window, scale, color, transfer, lit);
      // Activate the first texture unit which is the window content.
      glActiveTexture(GL_TEXTURE0);
 
-@@ -311,6 +372,7 @@
+@@ -311,6 +515,7 @@
          auto *const window = m_windowManager->findWindow(kwindow);
          if (window->isActive()) {
              m_animation->setActiveWindowChanged(window);
@@ -377,7 +696,7 @@
  #endif
 
  #ifdef KWIN_X11
-@@ -83,7 +83,9 @@
+@@ -83,7 +83,12 @@
      m_shader_usesNativeShadows      = m_shader->uniformLocation("usesNativeShadows");
      m_shader_shadowColor            = m_shader->uniformLocation("shadowColor");
      m_shader_shadowSize             = m_shader->uniformLocation("shadowSize");
@@ -385,19 +704,23 @@
 +    m_shader_radius                 = m_shader->uniformLocation("cornerRadii");
 +    m_shader_glint                  = m_shader->uniformLocation("focusGlint");
 +    m_shader_glintScale             = m_shader->uniformLocation("glintScale");
++    m_shader_seamStart              = m_shader->uniformLocation("seamStart");
++    m_shader_seamEnd                = m_shader->uniformLocation("seamEnd");
++    m_shader_transfer               = m_shader->uniformLocation("focusTransfer");
      m_shader_useSquircleShape       = m_shader->uniformLocation("useSquircleShape");
      m_shader_squircleBlend          = m_shader->uniformLocation("squircleBlend");
      m_shader_outlineColor1          = m_shader->uniformLocation("outlineColor1");
-@@ -111,7 +113,7 @@
+@@ -111,7 +116,8 @@
  #endif
  }
 
 -void ShapeCorners::Shader::Bind(const Window &window, const double scale) const
-+void ShapeCorners::Shader::Bind(const Window &window, const double scale, const QVector4D &glint) const
++void ShapeCorners::Shader::Bind(const Window &window, const double scale, const QVector4D &glint,
++                               const QVector4D &transfer, bool lightSeams) const
  {
      if (!IsValid()) {
          return;
-@@ -153,10 +155,12 @@
+@@ -153,10 +159,19 @@
      m_shader->setUniform(m_shader_shadowColor, window.currentConfig.shadowColor.toQColor());
 
      // Set shader uniforms based on disabled states
@@ -407,35 +730,55 @@
 -        m_shader->setUniform(m_shader_radius, 0.F);
 +    const float radius = window.hasRoundCorners() ? window.currentConfig.cornerRadius : 0.F;
 +    m_shader->setUniform(m_shader_radius, window.corners.radii(radius, static_cast<float>(scale)));
-+    // 共用同一个着色器，每次绑定都为非活动窗口清空进度。
++    // 1. 同一程序绘制多个窗口，先清空无光窗口的缩放，着色器即可直接返回。
 +    if (supportsGlint()) {
++        const bool active = glint.w() > 0 || lightSeams;
 +        m_shader->setUniform(m_shader_glint, glint);
-+        if (glint.w() > 0) m_shader->setUniform(m_shader_glintScale, static_cast<float>(scale));
++        m_shader->setUniform(m_shader_glintScale, active ? float(scale) : 0.F);
++        // 2. 每次都更新生效的区间，避免普通窗口继承上一扇分屏的边缘光。
++        if (supportsEdges() && active) {
++            m_shader->setUniform(m_shader_seamStart, lightSeams ? window.seams.start : QVector4D());
++            m_shader->setUniform(m_shader_seamEnd, lightSeams ? window.seams.end : QVector4D());
++            m_shader->setUniform(m_shader_transfer, transfer);
++        }
      }
      if (window.hasOutline()) {
          const auto &outline       = window.currentConfig.outline;
 --- a/src/Shader.h
 +++ b/src/Shader.h
-@@ -84,6 +84,9 @@
+@@ -84,6 +84,17 @@
          [[nodiscard]]
          bool IsValid() const;
 
 +        /// @return 旧着色器仍可绘制原有圆角，缺少微光参数时不请求动画帧
 +        bool supportsGlint() const { return m_shader_glint >= 0 && m_shader_glintScale >= 0; }
 +
++        /**
++         * @return 当前着色器是否能区分左右上下四条接缝和焦点传递方向
++         */
++        bool supportsEdges() const
++        {
++            return supportsGlint() && m_shader_seamStart >= 0 && m_shader_seamEnd >= 0 && m_shader_transfer >= 0;
++        }
++
          /**
           * \brief This function assigns the required variables to the shader.
           *        Before KWin 6.8.80, it then pushes the shader to the stack of rendering.
-@@ -99,7 +102,7 @@
+@@ -98,8 +109,12 @@
+          * \param window The window that the effect will be rendering on
           * \param scale The scale of the screen the window belongs to,
           *        which is the scale KWin renders the offscreen texture at
++         * @param glint 当前输出的颜色和焦点进度，静止时进度为零
++         * @param transfer 相邻窗口的传递方向、边和范围，无传递时为零
++         * @param lightSeams 是否绘制固定分区的接缝光
           */
 -        void Bind(const Window &window, double scale) const;
-+        void Bind(const Window &window, double scale, const QVector4D &glint) const;
++        void Bind(const Window &window, double scale, const QVector4D &glint, const QVector4D &transfer,
++                  bool lightSeams) const;
 
          /**
           * \brief Pop the shader from the stack of rendering.
-@@ -142,10 +145,11 @@
+@@ -142,10 +157,15 @@
          int m_shader_windowTopLeft = 0;
 
          /**
@@ -446,18 +789,25 @@
          int m_shader_radius = 0;
 +        int m_shader_glint = -1;
 +        int m_shader_glintScale = -1;
++        /**
++         * 四条边上的重合区间与本次焦点交接参数，均为着色器位置。
++         */
++        int m_shader_seamStart = -1, m_shader_seamEnd = -1, m_shader_transfer = -1;
 
          /**
           * \brief Reference to `uniform bool useSquircleShape;`
 --- a/src/shaders/variables.glsl
 +++ b/src/shaders/variables.glsl
-@@ -1,5 +1,8 @@
+@@ -1,5 +1,11 @@
  uniform sampler2D sampler;            // The painted contents of the window.
 -uniform float     radius;             // The thickness of the outline in pixels specified in settings.
 +uniform vec4      cornerRadii;        // 左上、右上、左下、右下的实际半径。
 +float radius;
 +uniform vec4 focusGlint; // 主题高亮色及当前进度，旧版插件未赋值时默认为零。
 +uniform float glintScale;
++uniform vec4 seamStart; // 左、右、上、下四条边上发光区间的起点。
++uniform vec4 seamEnd;
++uniform vec4 focusTransfer; // 有符号的边序号和交接区间，正为获得焦点，负为失去。
  uniform vec2      windowSize;         // Containing `window->frameGeometry().size()`
  uniform vec2      windowExpandedSize; // Containing `window->expandedGeometry().size()`
 
@@ -490,37 +840,81 @@
      vec4 coord_shadowColor = getShadow(coord0, r, tex);
 
      /*
-@@ -209,3 +212,33 @@
+@@ -209,3 +212,77 @@
      }
      return tex;
  }
 +
-+// 仅叠加窗口上沿内侧的短束反光，保留原有描边、阴影和覆盖率。
++// 公共边上的常亮反光向两端衰减，转移时亮斑从旧窗收拢，在新窗展开。
++float sharedLight(float pos, float start, float end, float side, float t)
++{
++    // 1. 两端留出渐隐区，中央只保留轻微起伏，不填满整条分隔线。
++    float light = 0.0;
++    if (pos > start && pos < end) {
++        float u = (pos - start) / (end - start);
++        light = (0.052 + 0.034 * (1.0 - abs(2.0 * u - 1.0)))
++              * smoothstep(0.0, min(36.0, 0.25 * (end - start)), min(pos - start, end - pos));
++    }
++    // 2. 相同的中心与时钟让两侧短暂重叠，旧侧先灭，新侧随后收光。
++    if (abs(focusTransfer.x) == side && t > 0.0 && t < 1.0) {
++        float center = (focusTransfer.y + focusTransfer.z) * 0.5;
++        float span = min(250.0, 0.49 * (focusTransfer.z - focusTransfer.y));
++        bool leaving = focusTransfer.x < 0.0;
++        float pulse = leaving ? smoothstep(0.0, 0.16, t) * (1.0 - smoothstep(0.17, 0.48, t))
++                              : smoothstep(0.14, 0.45, t) * (1.0 - smoothstep(0.49, 1.0, t));
++        float spread = leaving ? mix(1.0, 0.4, smoothstep(0.0, 0.48, t))
++                               : mix(0.4, 1.0, smoothstep(0.14, 0.94, t));
++        light += 0.27 * pulse * (1.0 - smoothstep(0.0, span * spread, abs(pos - center)));
++    }
++    return light;
++}
++
++// 只在真实窗口轮廓内侧叠加反光，不改变覆盖率、阴影及缝隙中的壁纸。
 +vec4 run(vec2 uv, vec4 tex)
 +{
 +    vec4 base = roundWindow(uv, tex);
-+    float t = focusGlint.w;
-+    if (t <= 0.0 || t >= 1.0 || tex.a <= 0.0 || base.a <= 0.0) return base;
++    if (glintScale <= 0.0 || tex.a <= 0.0 || base.a <= 0.0) return base;
 +
-+    // 1. 离开上沿与两个短侧边就返回，圆角处与原轮廓复用同一个距离函数。
++    // 1. 主体像素提前返回，四角与上游裁切共用同一距离函数。
 +    vec2 p = tex_to_pixel(uv);
-+    float side = min(p.x, windowSize.x - p.x);
-+    if (side < 0.0 || p.y < 0.0 || p.y >= min(36.0 * glintScale, windowSize.y * 0.5)) return base;
-+    float depth = min(side, p.y);
-+    if (side < radius && p.y < radius) {
-+        depth = radius - shape_distance(vec2(side, p.y), vec2(radius), radius);
++    vec2 margin = min(p, windowSize - p);
++    float depth = min(margin.x, margin.y);
++    if (depth < 0.0 || depth >= max(radius, 2.0 * glintScale)) return base;
++    if (margin.x < radius && margin.y < radius) {
++        depth = radius - shape_distance(margin, vec2(radius), radius);
 +    }
 +    if (depth < 0.0 || depth >= 2.0 * glintScale) return base;
 +
-+    // 2. 光束从左上侧掠过右上角，头尾渐隐，保留预乘透明度。
-+    float along = p.x + (p.x < windowSize.x * 0.5 ? -p.y : p.y);
-+    float span = min(windowSize.x * 0.21, 260.0 * glintScale);
-+    float center = mix(-0.55 * span, windowSize.x + 0.55 * span, t);
-+    float amount = (1.0 - smoothstep(0.0, span, abs(along - center)))
-+                 * (1.0 - smoothstep(0.35, 2.0, depth / glintScale))
-+                 * (1.0 - smoothstep(25.0, 36.0, p.y / glintScale))
-+                 * smoothstep(0.0, 0.12, t) * (1.0 - smoothstep(0.78, 1.0, t));
++    // 2. 在逻辑坐标内确定最近的边，仅点亮对应区间。
++    float t = focusGlint.w;
++    float light = 0.0;
++    if (margin.x < margin.y && margin.x < 2.0 * glintScale) {
++        float pos = p.y / glintScale;
++        light = p.x < windowSize.x * 0.5 ? sharedLight(pos, seamStart.x, seamEnd.x, 1.0, t)
++                                          : sharedLight(pos, seamStart.y, seamEnd.y, 2.0, t);
++    } else if (margin.y <= margin.x && margin.y < 2.0 * glintScale) {
++        float pos = p.x / glintScale;
++        light = p.y < windowSize.y * 0.5 ? sharedLight(pos, seamStart.z, seamEnd.z, 3.0, t)
++                                          : sharedLight(pos, seamStart.w, seamEnd.w, 4.0, t);
++    }
++
++    // 3. 浅色窗口接近白色时没有提亮余量，混入少量壁纸色，保留原有透明度。
 +    vec3 tint = mix(focusGlint.rgb, vec3(1.0), 0.28);
-+    base.rgb += max(vec3(0.0), vec3(base.a) - base.rgb) * tint * (0.20 * amount);
++    float falloff = 1.0 - smoothstep(0.35, 2.0, depth / glintScale);
++    if (light > 0.0) {
++        vec3 sheen = base.rgb + max(vec3(0.0), vec3(base.a) - base.rgb) * tint;
++        base.rgb = mix(base.rgb, mix(sheen, tint * base.a, 0.48), light * falloff);
++    }
++
++    // 4. 普通窗口保留左上到右上的扫光。接缝交接时不再重复扫过顶边。
++    if (focusTransfer.x == 0.0 && t > 0.0 && t < 1.0 && p.y < min(36.0 * glintScale, windowSize.y * 0.5)) {
++        float along = p.x + (p.x < windowSize.x * 0.5 ? -p.y : p.y);
++        float span = min(windowSize.x * 0.21, 260.0 * glintScale);
++        float center = mix(-0.55 * span, windowSize.x + 0.55 * span, t);
++        float sweep = 0.20 * (1.0 - smoothstep(0.0, span, abs(along - center)))
++               * (1.0 - smoothstep(25.0, 36.0, p.y / glintScale))
++               * smoothstep(0.0, 0.12, t) * (1.0 - smoothstep(0.78, 1.0, t));
++        base.rgb += max(vec3(0.0), vec3(base.a) - base.rgb) * tint * (sweep * falloff);
++    }
 +    return base;
 +}

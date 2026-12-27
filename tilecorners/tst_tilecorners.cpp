@@ -122,4 +122,52 @@ int main()
     assert(state.radii(12, 1).w() == 10);
     assert(state.retarget(cross, t + 220ms, 0ms) == BottomRight);
     assert(!state.running() && state.radii(12, 1).w() == 20);
+
+    // 9. 两侧发光区间对齐，T 形切换只传给目标分区。对角、分离、重叠均不传递。
+    const auto vertical = sharedEdge(left, bottomRight);
+    assert(vertical == (Contact{Right, 767, 1538, 6}));
+    assert(vertical.strip(left) == QRectF(1268, 817, 3, 771));
+    const auto other = sharedEdge(bottomRight, left);
+    assert(other == (Contact{Left, 0, 771, 6}));
+    assert(other.strip(bottomRight) == QRectF(1277, 817, 3, 771));
+    assert(sharedEdge(topRight, bottomRight).strip(topRight) == QRectF(1277, 808, 1259, 3));
+    assert(sharedEdge(bottomRight, topRight).strip(bottomRight) == QRectF(1277, 817, 1259, 3));
+    assert(!sharedEdge(topLeft, bottomRight).valid());
+    assert(!sharedEdge(left, right.translated(5, 0)).valid());
+    assert(!sharedEdge(left, right.translated(-9, 0)).valid());
+    assert(sharedEdge(scaledTop, scaledBottom).side == Bottom);
+    Seams seams;
+    seams.add(vertical);
+    seams.add(sharedEdge(left, topRight));
+    assert(seams.start.isNull() && seams.end == QVector4D(0, 1538, 0, 0));
+
+    // 10. 从 40 像素靠近到 24、6 像素时两边同步收拢，拖走或松手后平滑恢复。
+    const auto drag = [](const QRectF &a, const QRectF &b) {
+        Layout result;
+        approach(result.proximity, a, sharedEdge(a, b, approachDistance));
+        return result;
+    };
+    const auto midway = right.translated(18, 0);
+    assert(drag(left, right.translated(34, 0)) == Layout{});
+    assert(drag(left, midway).proximity == QVector4D(0, .5, 0, .5));
+    assert(drag(midway, left).proximity == QVector4D(.5, 0, .5, 0));
+    assert(drag(left, topRight).proximity == QVector4D(0, 1, 0, 0));
+    assert(drag(left, right.translated(0, 20)).proximity == QVector4D(0, .5, 0, 1));
+    assert(drag(bottomRight, topRight).proximity == QVector4D(1, 1, 0, 0));
+    assert(drag(topRight, bottomRight).proximity == QVector4D(0, 0, 1, 1));
+    assert(drag(left, right.translated(-9, 0)) == Layout{});
+    Transition moving;
+    assert(moving.retarget(drag(left, midway), t, 136ms) == (TopRight | BottomRight));
+    assert(moving.radii(12, 1) == QVector4D(12, 8, 12, 8) && !moving.running());
+    assert(moving.retarget(drag(left, right), t + 1ms, 136ms) == (TopRight | BottomRight));
+    assert(moving.radii(12, 1) == QVector4D(12, 4, 12, 4));
+    assert(moving.retarget({}, t + 2ms, 136ms) == (TopRight | BottomRight));
+    assert(moving.update(t + 70ms) == (TopRight | BottomRight));
+    assert(moving.radii(12, 1) == QVector4D(12, 8, 12, 8));
+    assert(!moving.update(t + 138ms) && !moving.running());
+    assert(moving.radii(12, 1) == QVector4D(12, 12, 12, 12));
+    auto crossing = cross;
+    crossing.proximity = QVector4D(0, 1, 0, 1);
+    moving.retarget(crossing, t, 0ms);
+    assert(moving.radii(12, 1) == QVector4D(12, 4, 4, 20));
 }
