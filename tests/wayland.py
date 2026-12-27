@@ -110,8 +110,8 @@ def check(stage):
                 supply.PropertiesChanged("org.freedesktop.UPower", {"OnBattery":dbus.Boolean(battery)},[])
                 expect(set() if battery else effects)
             print("UPower pause / restore passed",flush=True)
-            # 从设置中心分别停用、恢复两项手势，不能连带关闭另一项。
-            for name in ("draginset", "screenpass", "wallfocus"):
+            # 分别切换四项动效，关闭整窗提亮时不应影响其他效果。
+            for name in ("draginset", "screenpass", "softfocusrise", "wallfocus"):
                 save(name, False)
                 expect(effects - {name})
                 save(name, True)

@@ -58,6 +58,8 @@ KWin.TabBoxSwitcher {
                     Math.round(height * 0.43 / rowStep))) * rowStep - windowList.spacing
                 // 选中反馈时长跟随系统动画速度，单位为毫秒。关闭动画时直接显示最终状态
                 readonly property int motionDuration: Kirigami.Units.shortDuration
+                // 连切时高光和图标用半程时间跟上选中行，右侧直接显示新窗口
+                readonly property int stepDuration: windowList.rapid ? Math.round(motionDuration / 2) : motionDuration
                 // 只在面板创建时过渡一次。模糊遮罩保持固定，松开修饰键立即销毁面板
                 property real arrival: 1
                 NumberAnimation on arrival {
@@ -125,10 +127,16 @@ KWin.TabBoxSwitcher {
                             reuseItems: true
                             spacing: 4
                             highlightMoveDuration: 0
-                            // 缩略图立即跟随当前行。长按连切时不反复把正在展开的画面缩小。
+                            // 每次切换只判断上一次过渡是否来得及结束，长按期间持续跳过旧图。
+                            property bool rapid: false
+                            Timer {
+                                id: stepWindow
+                                interval: panel.motionDuration
+                            }
                             onCurrentItemChanged: {
-                                if (panel.motionDuration > 0 && panel.arrival === 1 && currentItem
-                                        && preview?.active && !previewLift.running) previewLift.start()
+                                // 首次创建和空列表没有可供淡出的窗口。
+                                rapid = stepWindow.running
+                                if (currentItem && panel.motionDuration > 0) stepWindow.restart()
                             }
 
                             // 所有行共用一块活动玻璃。挂在滚动内容下，保留列表原生的选中和滚动逻辑。
@@ -155,11 +163,11 @@ KWin.TabBoxSwitcher {
                                 color: selectionColor(1, Qt.alpha("#b7b7b7", 0.24))
                                 Behavior on leading {
                                     enabled: panel.motionDuration > 0 && Math.abs(selection.destination - selection.leading) <= panel.rowStep * 1.5
-                                    NumberAnimation { duration: panel.motionDuration; easing.type: Easing.OutCubic }
+                                    NumberAnimation { duration: panel.stepDuration; easing.type: Easing.OutCubic }
                                 }
                                 Behavior on trailing {
                                     enabled: panel.motionDuration > 0 && Math.abs(selection.destination - selection.trailing) <= panel.rowStep * 1.5
-                                    NumberAnimation { duration: panel.motionDuration; easing.type: Easing.OutQuad }
+                                    NumberAnimation { duration: panel.stepDuration; easing.type: Easing.OutQuad }
                                 }
                             }
 
@@ -204,7 +212,7 @@ KWin.TabBoxSwitcher {
                                         opacity: row.minimized && !row.selected ? 0.6 : 1
                                         scale: row.selected ? 1.09 : 1
                                         Behavior on scale {
-                                            NumberAnimation { duration: panel.motionDuration; easing.type: Easing.OutCubic }
+                                            NumberAnimation { duration: panel.stepDuration; easing.type: Easing.OutCubic }
                                         }
                                     }
 
@@ -244,24 +252,53 @@ KWin.TabBoxSwitcher {
                         Layout.preferredHeight: panel.height
                         visible: panel.showPreview && !!windowList.currentItem
 
-                        // 标题由列表显示，预览区只为当前窗口创建一张缩略图。
+                        // 先将新窗口按原尺寸完整铺在下层，淡出旧图时两图重叠区不会透出玻璃。
                         Loader {
                             id: preview
                             objectName: "selectedPreview"
 
                             anchors.fill: parent
                             anchors.margins: 14
-                            NumberAnimation on scale {
-                                id: previewLift
+                            // 跟随窗口标识而不是行号，列表复用委托时也能及时换图。
+                            readonly property var targetId: panel.showPreview && switcher.compositing
+                                ? windowList.currentItem?.windowId : null
+                            // 切换前先让旧图接管该标识，再更新当前缩略图。
+                            property var displayedId: null
+                            active: !!displayedId
+                            sourceComponent: KWin.WindowThumbnail {
+                                wId: preview.displayedId
+                            }
+                            onTargetIdChanged: {
+                                // 1. 连切、反向或关闭预览时取消上次过渡，立即释放更早的窗口。
+                                const animate = targetId && displayedId && panel.arrival === 1
+                                    && panel.motionDuration > 0 && !windowList.rapid && !dissolve.running
+                                dissolve.stop()
+                                // 2. 在当前缩略图换源前接续旧画面，首帧和关闭动画时直接显示选中项。
+                                if (animate) {
+                                    outgoing.windowId = displayedId
+                                    dissolve.start()
+                                }
+                                displayedId = targetId
+                            }
+                        }
+
+                        // 仅在淡化期间保留第二张预览。动画结束或中断时 Loader 自动回收缩略图。
+                        Loader {
+                            id: outgoing
+                            anchors.fill: preview
+                            active: dissolve.running
+                            // 此次淡化开始时的原窗口标识，不跟随当前选中行变化。
+                            property var windowId
+                            sourceComponent: KWin.WindowThumbnail {
+                                wId: outgoing.windowId
+                            }
+                            NumberAnimation on opacity {
+                                id: dissolve
                                 running: false
-                                from: 0.98
-                                to: 1
+                                from: 1
+                                to: 0
                                 duration: panel.motionDuration
                                 easing.type: Easing.OutCubic
-                            }
-                            active: panel.showPreview && !!switcher.compositing && !!windowList.currentItem?.windowId
-                            sourceComponent: KWin.WindowThumbnail {
-                                wId: windowList.currentItem?.windowId
                             }
                         }
 
