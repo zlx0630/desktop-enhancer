@@ -4,7 +4,9 @@
 #include <QRectF>
 #include <QVector4D>
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cmath>
 
 namespace ShapeCorners::TileCorners
 {
@@ -13,8 +15,18 @@ namespace ShapeCorners::TileCorners
         TopLeft = 1, TopRight = 2, BottomLeft = 4, BottomRight = 8
     };
 
+    /// 同一分隔缝的两端容许分数缩放产生的舍入误差，单位为逻辑像素。
+    constexpr qreal tolerance = 2.0;
+    /// 默认 12 像素外角对应 20 像素十字、16 像素 T 形，继续加大外角不再扩大交点裁切。
+    constexpr int junctionRadiusLimit = 20;
+    constexpr int teeRadiusLimit = 16;
+    constexpr int seamRadius = 4;
+
+    // 无缝分屏在两端分别按设备像素取整，125% 下相邻边可能重叠 1.2 个逻辑像素。
+    inline bool isGap(qreal gap) { return gap >= -tolerance && gap <= 8.0 + tolerance; }
+
     /**
-     * 计算当前分区朝向相邻分区的角，只缩小分隔缝真正到达的端点。
+     * 计算当前分区朝向相邻分区的角，只记录分隔缝真正到达的端点。
      * @param a 当前窗口的逻辑坐标
      * @param b 同屏可见的其他平铺窗口，允许跨行、跨列和非等宽布局
      * @return 两窗口不相邻或只有对角接触时返回零
@@ -22,8 +34,6 @@ namespace ShapeCorners::TileCorners
     inline unsigned adjacent(const QRectF &a, const QRectF &b)
     {
         // 1. 兼容无缝快捷平铺与 4～8 像素分区留白，边缘最多有 2 像素舍入误差。
-        constexpr qreal tolerance = 2.0;
-        const auto near = [](qreal gap) { return gap >= 0 && gap <= 8.0 + tolerance; };
         const auto reaches = [](qreal first, qreal last, qreal point) {
             return first - tolerance <= point && point <= last + tolerance;
         };
@@ -31,15 +41,15 @@ namespace ShapeCorners::TileCorners
         // 2. 只接近一半边缘的邻窗不影响另一端，例如左一右二时移除右下窗口。
         unsigned corners = 0;
         if (std::min(a.bottom(), b.bottom()) - std::max(a.top(), b.top()) > tolerance) {
-            const bool left = near(a.left() - b.right());
-            if (left || near(b.left() - a.right())) {
+            const bool left = isGap(a.left() - b.right());
+            if (left || isGap(b.left() - a.right())) {
                 if (reaches(b.top(), b.bottom(), a.top())) corners |= left ? TopLeft : TopRight;
                 if (reaches(b.top(), b.bottom(), a.bottom())) corners |= left ? BottomLeft : BottomRight;
             }
         }
         if (std::min(a.right(), b.right()) - std::max(a.left(), b.left()) > tolerance) {
-            const bool above = near(a.top() - b.bottom());
-            if (above || near(b.top() - a.bottom())) {
+            const bool above = isGap(a.top() - b.bottom());
+            if (above || isGap(b.top() - a.bottom())) {
                 if (reaches(b.left(), b.right(), a.left())) corners |= above ? TopLeft : BottomLeft;
                 if (reaches(b.left(), b.right(), a.right())) corners |= above ? TopRight : BottomRight;
             }
@@ -47,7 +57,76 @@ namespace ShapeCorners::TileCorners
         return corners;
     }
 
-    /// 按窗口保存每个角向内收拢的比例，焦点动画和缩放变化仍由原特效控制。
+    /// 每扇窗口的相邻角及其中实际形成 T 形、十字的角。
+    struct Layout {
+        unsigned edges = 0, tees = 0, crosses = 0;
+        bool operator==(const Layout &) const = default;
+    };
+
+    /// 每次布局变化只扫描一遍同屏邻窗，四个角各保留两侧接缝与对角窗的位置。
+    class Neighbors
+    {
+        static constexpr qreal missing = -tolerance - 1;
+        struct Joint {
+            qreal xGap = missing, yGap = missing;
+            qreal xOverhang = 0, yOverhang = 0;
+            QPointF diagonal{missing, missing};
+        };
+        std::array<Joint, 4> joints;
+        unsigned edges = 0;
+
+    public:
+        /**
+         * 将每个待检查的角看作右下角，分别记录对齐、跨过交点和对角相邻的窗口。
+         * @param a 本窗，所有 add 调用使用同一窗口
+         * @param b 同屏可见的另一扇平铺窗口
+         */
+        void add(const QRectF &a, const QRectF &b)
+        {
+            // 1. 沿用普通分隔线的重叠判断。对角窗不一定有公共边，仍要记录其位置。
+            const unsigned touching = adjacent(a, b);
+            edges |= touching;
+            for (int i = 0; i < 4; ++i) {
+                auto &joint = joints[i];
+                const qreal dx = i & 1 ? b.left() - a.right() : a.left() - b.right();
+                const qreal dy = i & 2 ? b.top() - a.bottom() : a.top() - b.bottom();
+                if (isGap(dx) && isGap(dy)) joint.diagonal = {dx, dy};
+                if (!(touching & (1U << i))) continue;
+
+                // 2. 对齐的短边决定缝宽，长边必须覆盖相邻两窗才会形成 T 形。
+                if (isGap(dx)) {
+                    const qreal extra = i & 2 ? b.bottom() - a.bottom() : a.top() - b.top();
+                    if (std::abs(extra) <= tolerance) joint.xGap = dx;
+                    else joint.yOverhang = std::max(joint.yOverhang, extra);
+                }
+                if (isGap(dy)) {
+                    const qreal extra = i & 1 ? b.right() - a.right() : a.left() - b.left();
+                    if (std::abs(extra) <= tolerance) joint.yGap = dy;
+                    else joint.xOverhang = std::max(joint.xOverhang, extra);
+                }
+            }
+        }
+
+        /// @return 仅对角窗与两条接缝都对齐时展开十字，移走一扇留下的 L 形恢复普通内角。
+        Layout layout() const
+        {
+            Layout result{edges};
+            for (int i = 0; i < 4; ++i) {
+                const auto &j = joints[i];
+                if (j.xGap != missing && j.yGap != missing && j.diagonal.x() != missing
+                    && std::abs(j.diagonal.x() - j.xGap) <= tolerance
+                    && std::abs(j.diagonal.y() - j.yGap) <= tolerance) {
+                    result.crosses |= 1U << i;
+                } else if ((j.xGap != missing && j.xOverhang > j.xGap + tolerance)
+                           || (j.yGap != missing && j.yOverhang > j.yGap + tolerance)) {
+                    result.tees |= 1U << i;
+                }
+            }
+            return result;
+        }
+    };
+
+    /// 普通内角的收拢量和交点展开量分别插值，外角大于交点时也能平滑过渡。
     class Transition
     {
     public:
@@ -55,7 +134,7 @@ namespace ShapeCorners::TileCorners
         using Milliseconds = std::chrono::milliseconds;
 
         /// @return 当前需要使用内角的端点。
-        unsigned target() const { return mask; }
+        Layout target() const { return mask; }
 
         /// @return 仅在过渡期间请求后续重绘。
         bool running() const { return duration.count() > 0; }
@@ -67,21 +146,24 @@ namespace ShapeCorners::TileCorners
          * @param length 已按系统倍率换算的时长，零表示立即应用
          * @return 需要请求首帧的端点，目标不变时不会反复启动
          */
-        unsigned retarget(unsigned next, Clock::time_point now, Milliseconds length)
+        unsigned retarget(Layout next, Clock::time_point now, Milliseconds length)
         {
             // 1. 合并重复布局事件，保留中途关闭动画时的最后一次重绘。
             if (next == mask && (!running() || length.count() > 0)) return 0;
             if (running()) update(now);
-            const unsigned changed = mask ^ next;
+            const unsigned changed = (mask.edges ^ next.edges) | (mask.tees ^ next.tees) | (mask.crosses ^ next.crosses);
             mask = next;
-            end = QVector4D(bool(mask & TopLeft), bool(mask & TopRight),
-                            bool(mask & BottomLeft), bool(mask & BottomRight));
             // 2. 重定向时仍在过渡的角可能与新变化的端点不同。
             start = current;
             started = now;
             damage = 0;
             for (int i = 0; i < 4; ++i) {
-                if (start[i] != end[i]) damage |= 1U << i;
+                const unsigned bit = 1U << i;
+                end[i].inner = (next.edges & bit) ? 1.0F : 0.0F;
+                if (next.crosses & bit) end[i].extra = junctionRadiusLimit - seamRadius;
+                else if (next.tees & bit) end[i].extra = teeRadiusLimit - seamRadius;
+                else end[i].extra = 0;
+                if (start[i] != end[i]) damage |= bit;
             }
             duration = damage && length.count() > 0 ? length : Milliseconds::zero();
             if (!running()) current = end;
@@ -101,8 +183,12 @@ namespace ShapeCorners::TileCorners
                 current = end;
                 return 0;
             }
-            const float t = std::chrono::duration<float, std::milli>(now - started).count() / duration.count();
-            current = start + (end - start) * (t * t * (3.0F - 2.0F * t));
+            const float t = std::chrono::duration<float, std::milli>(now - started).count() / float(duration.count());
+            const float progress = t * t * (3.0F - 2.0F * t);
+            for (int i = 0; i < 4; ++i) {
+                current[i].inner = std::lerp(start[i].inner, end[i].inner, progress);
+                current[i].extra = std::lerp(start[i].extra, end[i].extra, progress);
+            }
             return damage;
         }
 
@@ -113,13 +199,25 @@ namespace ShapeCorners::TileCorners
          */
         QVector4D radii(float outer, float scale) const
         {
-            return (QVector4D(outer, outer, outer, outer) - current * std::max(outer - 4.0F, 0.0F)) * scale;
+            // 1. 外角从 4 增至 12 时逐步展开交点，超出后仍按各自上限保护角落内容。
+            const float inset = std::max(outer - seamRadius, 0.0F);
+            const float strength = std::min(inset / (12 - seamRadius), 1.0F);
+            // 2. 先在逻辑像素内算出各自半径，最后换算到输出设备的像素。
+            QVector4D result;
+            for (int i = 0; i < 4; ++i) {
+                result[i] = (outer - current[i].inner * inset + current[i].extra * strength) * scale;
+            }
+            return result;
         }
 
     private:
-        unsigned mask = 0;
+        struct Amount {
+            float inner = 0, extra = 0;
+            bool operator==(const Amount &) const = default;
+        };
+        Layout mask;
         unsigned damage = 0;
-        QVector4D start, current, end;
+        std::array<Amount, 4> start, current, end;
         Clock::time_point started{};
         Milliseconds duration{};
     };
