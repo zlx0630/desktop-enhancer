@@ -92,13 +92,16 @@ KWin 分别缓存布局和共享材质。CMake 从 `metadata.json` 读取布局 
 
 [LiquidGlass.qml](glass/LiquidGlass.qml) 统一控制顶栏、消息中心、窗口切换器、设置中心和歌词弹窗的底色与反光。安装后共用 `share/desktop-enhancer/glass` 下的材质。设置中心只为整个窗口申请一次模糊，关闭模糊后会加深底色。单独运行设置程序时可使用内嵌材质。歌词控件在独立的 `lx-manjaro-lyrics` 项目中维护，缺少共享组件时沿用主题色。
 
-[PanelBackdrop.cpp](plasma/qt/PanelBackdrop.cpp) 在壁纸或屏幕变化时，从居中裁满的本地 JPEG、PNG 或轮播图片中异步提取主色。按文件头识别格式，缩小到最长边 72 像素后按色相统计。降低灰色权重，让成片的彩色点缀参与选色。纯灰背景和零星彩色噪点保持中性。发布前按输入法小字的对比度要求统一限制底色亮度。切换应用不触发取色。只读属性仅发布输出名和色值，缺少有效壁纸时各控件沿用原来的主题色。
+[PanelBackdrop.cpp](plasma/qt/PanelBackdrop.cpp) 在壁纸或屏幕变化时，从居中裁满的本地 JPEG、PNG 或轮播图片中异步提取主色。按文件头识别格式，缩小到最长边 72 像素后按色相统计。降低灰色权重，让成片的彩色点缀参与选色。纯灰背景和零星彩色噪点保持中性。发布前根据 KDE 视图底色调整明度。Layan 深色视图中，选中块与底色的对比度目标为 2.5∶1，优先保证实色选中块与白字的对比度至少为 5∶1。切换应用不触发取色。只读属性仅发布输出名和色值，缺少有效壁纸时各控件沿用原来的主题色。
 
 [壁纸色表](glass/palette/Wallpaper.qml) 每个 QML 引擎只订阅一次。顶栏活动任务、弹窗指示线、日历选中日期、启动台高光、消息展开项、设置选中项、Alt+Tab 和流光输入法候选条使用同一屏的实色选中底。搜索提示、悬停和未选中的今天保留同色系的半透明提示。输入法选中项使用白字。未读提醒和错误提示保留语义色。
 
-KDE 应用共用主屏（Plasma 屏幕 0）的选中色。副屏玻璃仍使用各自的壁纸。主屏切换或换图稳定 300 毫秒后，顶栏在后台一次写入选中色、焦点、链接和活动标题色。空闲时不轮询。普通窗口的标题栏混入 24% 主色，失焦后恢复原色。已显示的标题栏可能要重新聚焦才刷新。自绘菜单和标题栏由应用控制。
+KDE 应用共用主屏（Plasma 屏幕 0）的选中色。副屏玻璃仍使用各自的壁纸。主屏切换或换图稳定 300 毫秒后，顶栏在后台一次写入选中色、焦点、链接和活动标题色。空闲时不轮询。标题栏和工具栏使用中性石墨灰（`#36363F`），失焦后接近窗口底色（`#32323B`）。壁纸主色用于选中项、焦点线和链接。已显示的标题栏可能要重新聚焦才刷新。自绘菜单和标题栏由应用控制。
 
-本机只对 `Layan` 配色启用同步。[主题副本生成脚本](extras/menus/prepare_layan.py) 接受一个不存在的输出目录，读取用户的 `Layan-Island` 和 `LayanCleanCornersSolidTitle`，生成 `plasma/desktoptheme/Layan-Island-Accent` 与 `aurorae/themes/LayanWallpaper`。前者沿用原有图形并移除固定色表，后者通过 KSvg 的 `ColorScheme-HeaderBackground` 读取活动标题色。生成时不会更改当前桌面。
+本机只对 `Layan` 配色启用同步。[主题副本生成脚本](extras/menus/prepare_layan.py) 接受一个不存在的输出目录，读取用户的 `Layan-Island` 和 `LayanCleanCornersSolidTitle`，生成 `plasma/desktoptheme/Layan-Island-Accent` 与 `aurorae/themes/LayanWallpaper`。生成时不会更改当前桌面。
+
+- Plasma 副本移除固定色表。网络等共用 `widgets/viewitem.svgz` 的列表通过 `ColorScheme-Highlight` 读取主屏同步到 KDE 的选中色。悬停、选中、选中并悬停三种状态的底色不透明度分别为 42%、60%、74%。普通行保持原样。升级列表样式时替换副本中的 `widgets/viewitem.svgz`。
+- Aurorae 副本通过 KSvg 的 `ColorScheme-HeaderBackground` 读取活动标题色，失焦时在原底色上叠加四分之一强度的活动色。升级标题栏样式时替换生成的 `decoration.svg`。
 
 启用时先安装并选用两个主题副本。在 `kdeglobals` 的 `[General]` 下关闭 `accentColorFromWallpaper`，把现有 `AccentColor` 的 RGB 三元组原样写入 `DesktopEnhancerAccent`，再加载新版顶栏。该键记录上次同步值。用户手动选择其他强调色、开启 KDE 自带取色或换用其他配色时会停止同步。删除该键可关闭联动，保留当前颜色。
 
@@ -108,6 +111,8 @@ qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.supportInformation zlx_optics 
 ```
 
 [PopupGlass.qml](plasma/plasmoids/com.zlx.windowtitle/contents/ui/PopupGlass.qml) 在日历、系统托盘、歌词弹窗和任务缩略图打开时替换背景，沿用 Plasma 的遮罩、模糊和点击区域。本机在 Layan-Island 主题的默认、`solid` 和 `translucent` 资源中停用了 `dialogs/background` 和 `widgets/tooltip` 的外侧投影。顶栏弹窗贴边时只隐藏 Plasma 在面板接缝处绘制的分隔线，保留内容分栏和布局间距。消息列表直接绘制玻璃底色和内侧反光。日历高光跟随当前页的今天、选择和键盘焦点。[DashboardGlass.qml](plasma/plasmoids/com.zlx.windowtitle/contents/ui/DashboardGlass.qml) 让常用应用、应用列表和分类共用全屏模糊背景，仅为搜索框绘制独立玻璃底色。自适应玻璃启用时，本屏主色高光跟随原生选中项移动。关闭后释放玻璃，未识别到对应组件时保留原生背景。Union 的菜单、弹窗、对话框和提示框由单独的 CSS 关闭外侧投影，菜单在中性深色底上混入 14% 系统选中色，行高 32 像素，选中行与文件列表同色。
+
+同一窗口只更新标题或图标时，顶栏直接读取当前行。焦点、布局或屏幕变化时重新选窗。同一轮通知按桌面标识和应用名复用图标匹配结果，点击仍按最新窗口列表定位。
 
 主屏时钟中键可打开消息列表，有未读时也可左键打开。`MessageCenter.qml` 只在弹窗外层申请背景模糊。消息卡片、计数和「全部已读」按钮复用无描边玻璃，在弹窗内部叠加柔光。点右下角箭头可展开正文并标记该条已读，点击「全部已读」后保留 KDE 的通知历史。
 
@@ -121,7 +126,7 @@ qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.supportInformation zlx_optics 
 
 窗口状态从已有的分屏任务模型获取，由 Rust 排除最小化、跳过任务栏和其他屏幕的窗口。实时折射生效时，各段透出系统模糊的背景，字色随所在位置的明暗切换。回退时，两个屏幕分别按桌面、普通窗口和最大化状态使用 48%、54% 和 59% 的中性遮光。旧版 Colorizer 的纯色底图仍按原值减 18 个百分点、保持原值或加 9 个百分点。编辑面板时恢复原背景绑定。
 
-将 `effects/panelbloom` 安装到 `~/.local/share/kwin/effects/panelbloom`，在 KWin 桌面特效中启用「顶栏弹窗展开」并重载新版顶栏。日历和系统托盘从本屏点击位置下方展开，默认用时 210 毫秒，关闭时用 150 毫秒缩回原处。指针不在对应顶栏时，取弹窗上沿中央。两个面板各自记录原点，系统动画倍率为零时直接显示。
+将 `effects/panelbloom` 安装到 `~/.local/share/kwin/effects/panelbloom`，在 KWin 桌面特效中启用「顶栏弹窗展开」并重载新版顶栏。日历和系统托盘从本屏点击位置下方展开，默认用时 170 毫秒，关闭时用 120 毫秒缩回原处。起始尺寸至少为原来的 92%，底边最多移动 36 个逻辑像素。开合时玻璃按变换后的位置采样，文字和图标沿用原纹理，关闭时只复用弹窗轮廓。特效信息中的 `popupMotionDraws` 和 `popupExitDraws` 记录参与自适应绘制的开合帧。指针不在对应顶栏时，取弹窗上沿中央。两个面板各自记录原点，系统动画倍率为零时直接显示。
 
 `PanelGlass.qml` 只对时钟和系统托盘的 `AppletPopup` 暂停原生滑动，避免两套动画同时裁切弹窗。若 Plasma 升级后无法定位该对象，保留原生滑动。单独停用 `panelbloom` 时，这两个弹窗使用系统可用的淡入淡出。编辑或移除玻璃组件时恢复原生动画绑定。通知、右键菜单和应用窗口保留各自的特效。
 
@@ -135,7 +140,7 @@ qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.supportInformation zlx_optics 
 
 切换任务时，选中底色沿移动方向拉伸，最大宽度为目标宽度的 1.34 倍。快速折返时从当前轮廓继续，大跨度切换则在目标位置展开。按压反馈复用 Plasma 的点击处理器，系统关闭动画时直接就位。
 
-可选的 [KWin 折射特效](glass/optics/Optics.cpp) 采样玻璃下方经过系统模糊的实际画面，包含壁纸和被遮挡的窗口。[边缘着色器](glass/optics/lens.frag) 在顶栏、输入法候选窗和其他弹窗边缘分别使用 5、6.5 和 8 个逻辑像素的折射带，向内位移最多为带宽的 40%。实时背景和顶栏的[壁纸回退](glass/liquid.frag)都使用取样原色，不向左边和上边叠加白光。热切换后可用下方的特效信息命令检查 `shaderRoot` 是否为 `:/zlx-optics/ime-cat/`。本机在 `kwinrc` 的 `[Effect-blur]` 中使用 `BlurStrength=6`、`NoiseStrength=0` 和 `Saturation=100`。最后一项让所有请求 KWin 模糊的窗口保留底图原有的饱和度。
+可选的 [KWin 折射特效](glass/optics/Optics.cpp) 采样玻璃下方经过系统模糊的实际画面，包含壁纸和被遮挡的窗口。[边缘着色器](glass/optics/lens.frag) 在顶栏、输入法候选窗和其他弹窗边缘分别使用 5、6.5 和 8 个逻辑像素的折射带，向内位移最多为带宽的 40%。实时背景和顶栏的[壁纸回退](glass/liquid.frag)都使用取样原色，不向左边和上边叠加白光。热切换后可用下方的特效信息命令检查 `shaderRoot` 是否为 `:/zlx-optics/edge-flow/`。本机在 `kwinrc` 的 `[Effect-blur]` 中使用 `BlurStrength=6`、`NoiseStrength=0` 和 `Saturation=100`。最后一项让所有请求 KWin 模糊的窗口保留底图原有的饱和度。
 
 [前景着色器](glass/optics/ink.frag) 复用同一份底图，按局部明暗调整浅色文字和单色符号。每次绘制按合成目标的参考白换算亮度阈值，避免 HDR 屏幕上的浅色区域保留白字。顶栏按玻璃分段，在每段本帧有效区域的中线上均匀取五点，使用平均背景色决定整段字色。局部更新会补齐相交段的重绘范围，空闲时没有额外刷新。托盘等弹窗还会从文字周围估算半透明高亮的底色，只对笔画反色，实色选中块沿用原配色。浅底上的文字转为炭灰后，着色器按笔画覆盖率轻微加深半透明边缘，不向字形外扩展。深底白字和系统字体设置保持不变。顶栏在自适应生效时撤下文字底影。标题和任务的图标、托盘应用图标、消息列表图标列、切换器图标和窗口画面通过布局区域排除。同步更新 `libwindowtitle.so`、顶栏 QML 和 KWin 特效。顶栏按屏幕发送图标位置，布局变化后合并更新。相邻托盘应用合并为一个保护区，每屏最多处理 32 个区域，系统符号继续跟随背景明暗。Fcitx 独立候选窗通过[流光主题](extras/ime/README.md)接入同一特效。
 
@@ -147,20 +152,29 @@ qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.supportInformation zlx_optics 
 
 首次成功绘制后，特效持有会话总线名称 `com.zlx.Desktop.Optics`。共享材质撤去固定底色。玻璃效果独立于四项动画的节能设置。切换供电方式或电源服务不可用时，保留折射、自适应字色和顶栏悬停柔光。锁屏、全屏特效以及缺少原生模糊时跳过折射。卸载特效时释放该名称和采样纹理，回退到中性遮光与浅字。没有此特效时，顶栏仍可用 [liquid.frag](glass/liquid.frag) 折射本地 JPEG 壁纸顶端的 48 个逻辑像素。消息和切换器沿用系统模糊。安装时同步更新共享材质目录及其 `state` 子目录、面板组件和 `libdesktop_plasma_runtime.so`。
 
-按本机 KWin 开发库版本用 `-DDESKTOP_BUILD_OPTICS=ON` 配置 CMake。单独构建 `zlx_optics` 和 `opticsloader` 两个目标，用 `--component optics` 安装到用户前缀。加载器位于 `share/kwin/scripts/zlx-optics`。启用时将 `kwinrc` 的 `[Plugins]` 下 `zlx-opticsEnabled` 和 `zlx_opticsEnabled` 设为 `true`。前者允许用户脚本注册插件目录，后者启用折射。KWin 升级后需核对 ABI 并重新构建。可通过 `qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.supportInformation zlx_optics` 核对着色器和绘制计数。
+按本机 KWin 开发库版本用 `-DDESKTOP_BUILD_OPTICS=ON` 配置 CMake。单独构建 `zlx_optics` 和 `opticsloader` 两个目标，用 `--component optics` 安装到用户前缀。加载器位于 `share/kwin/scripts/zlx-optics`。启用时将 `kwinrc` 的 `[Plugins]` 下 `zlx-opticsEnabled` 和 `zlx_opticsEnabled` 设为 `true`。前者允许用户脚本注册插件目录，后者启用折射。KWin 升级后需核对 ABI 并重新构建。可通过 `qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.supportInformation zlx_optics` 核对着色器和绘制计数。输入法动效启用后，`imeEngine` 应为 `rust`，首次绘制后 `shaderReady` 应为 `true`。
 
-### 窗口上沿、叠页与分屏交点
+### 窗口叠页与分屏交点
 
-同一屏幕上最前方的普通最大化窗口通过 [玻璃特效](glass/optics/WindowEdges.cpp) 利用已有留白。应用的尺寸、输入区域和顶栏控件位置保持不变。
+最大化窗口保留平直的上沿，顶栏各段之间露出壁纸。[玻璃特效](glass/optics/WindowEdges.cpp) 在底部 4 到 8 个逻辑像素的留白中，最多显示后面两扇最大化窗口的页边，分别取色自应用图标。默认 6 像素留白里，近页占 3 像素，远页占 2 像素，最后 1 像素保留壁纸。换窗过渡默认 150 毫秒。最小化的窗口不占层数，全屏时隐藏页边。
 
-- 顶部沿用窗口上沿的底色，在顶栏各段之间向上延伸弧线。消息岛展开时，弧线随面板的实际遮罩退让。间隔过窄、上沿取色不完整或关闭模糊时跳过弧线。
-- 底部有 4 到 8 个逻辑像素的空隙时，最多显示后面两扇最大化窗口的页边，分别取自应用图标。默认 6 像素留白里，近页占 3 像素，远页占 2 像素，最后 1 像素保留壁纸。换窗过渡默认 150 毫秒，跟随系统动画速度。最小化的窗口不占层数，前台全屏时隐藏两种轮廓。
+特效信息中的 `pageCount` 是各屏页边层数之和，`pageDrawCount` 记录页边绘制次数。底部仅按受损区间补画，换窗时仍覆盖完整页边。对同一段时间内的 `pagePixels` 和 `pageFullPixels` 分别取增量，可比较实际提交的逻辑面积和整条重画的面积。它们不代表 GPU 耗时。启用上述构建选项后，可构建 `tst_windowedges` 目标并在构建目录运行 `ctest -R '^window_edges$' --output-on-failure`，检查托盘接缝、局部重绘和连续换窗。
 
-特效信息中的 `pageCount` 是各屏页边层数之和，`headerDrawCount` 和 `pageDrawCount` 分别记录上沿和底部绘制次数。启用上述构建选项后，可构建 `tst_windowedges` 目标并在构建目录运行 `ctest -R '^window_edges$' --output-on-failure`，检查消息岛避让、错位双屏和连续换窗。
+相邻分屏沿共同边的内侧保留两像素柔光。焦点切换时，微光从原窗口收拢，在目标窗口展开。拖动浮窗靠近同屏邻窗时，仅相对的圆角随距离收拢，松手后恢复，不改变窗口的实际边界。
 
 本机使用 [Rounded Corners 的本地分屏版本](tilecorners/README.md)，与系统版互斥加载。外侧和普通窗口沿用设置中心的半径。当前外角为 12 像素，原生平铺的普通接缝内角为 4 像素。三窗 T 形交点的两个内角展开到 16 像素，四窗十字交点的四个内角展开到 20 像素，露出四角星形的壁纸。焦点描边使用主题高亮色和 165 毫秒过渡，最大化和全屏窗口不描边。本机在 `kwinrc` 的 `[Round-Corners]` 组设定 `UseNativeDecorationShadows=false`、`ActiveShadowAlpha=0` 和 `InactiveShadowAlpha=0`，关闭普通窗口在前台和后台的外侧投影。应用在内容区自行绘制的阴影不受这三个设置控制。插件与 KWin 版本配套，单独构建和安装。
 
 相邻内角默认在 136 毫秒内过渡到新的半径。普通窗口获得焦点时，系统强调色的微光沿两个上角和顶边掠过，420 毫秒后消失。最大化、全屏和临时子窗跳过微光。指针进入分隔线时，`Tiles.qml` 将中间的圆点沿接缝展开为 42 像素的提示条，拖动区域保持不变。
+
+### 托盘、显示桌面和虚拟桌面
+
+打开音量、网络或隐藏项时，选中短线下方的玻璃与弹窗相连。切换入口时两者一起滑动。各屏按自己的面板高度和弹窗位置计算，日历和右键菜单保持原样。
+
+「显示桌面」使用 KDE 原生动画 `eyeonscreen`。
+
+切换虚拟桌面时，`desktopdots` 在对应屏幕下方显示一排圆点，每个桌面对应一个点。当前桌面的圆点稍大并显示为白色。连续切换时，提示会保留到最后一次切换后的 600 毫秒。总览中不重复展示。
+
+构建时添加 `-DDESKTOP_BUILD_OPTICS=ON`，一起安装顶栏、`zlx-optics` 加载器和 `zlx_optics`。在 `kwinrc` 的 `[Plugins]` 组启用这两个 KWin 模块以及 `desktopdots`。虚拟桌面提示只启用一套，使用圆点时关闭 `desktopchangeosd`。
 
 ## 从任务图标展开
 
@@ -207,7 +221,7 @@ KWin 的 `appflow` 和原生 `scale` 属于同一组窗口开关动画。本机�
 | --- | --- |
 | core | Rust 配置契约、默认值和范围校验 |
 | plasma | 通知及窗口选择规则、QML 面板和共享 Qt 任务模型。两个标题与灵动岛共用一个数据源，各屏独立过滤。 |
-| kwin | 合并四个脚本的窗口事件。Rust 计算边距、遮挡、分隔线命中和跨桌面条件，KWin 接口操作窗口。 |
+| kwin | 合并四个脚本的窗口事件。Rust 计算边距、遮挡、分隔线命中和跨桌面条件，KWin 接口操作窗口。[输入法动画](kwin/src/ime.rs) 通过同一静态库向折射特效提供猫耳、流光、眨眼和滚珠的逐帧参数。 |
 | gaps | Rust 计算每屏四边预留和重试间隔。C 适配 GTK Layer Shell、热插拔和唤醒。 |
 | power 与 kwin/src/power.rs | 监听 UPower 与焦点窗口，Rust 计算允许的动画集合。只响应状态变化。 |
 | effects | 保留原生 KWin JavaScript 动画和 GLSL 着色器 |
@@ -233,7 +247,7 @@ qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.isScriptLoaded desktop-enh
 
 ## 构建和验证
 
-使用 Rust 2024、Cargo、CMake 3.22 及以上、Ninja、C++20、Qt 6.9 及以上的 QML / Quick / DBus / ShaderTools、LibTaskManager、KF6 WindowSystem、KF6 Config、GTK 3、gtk-layer-shell 和 pkg-config。集成测试另需 Python 3、dbus-python、PyGObject、dbus-run-session、qml6、qdbus6 和可运行的 KWin Wayland。使用与本机 KDE 匹配的库，升级 KDE 后如原生插件 ABI 改变需重新编译。
+使用 Rust 2024、Cargo、CMake 3.22 及以上、Ninja、C++20、Qt 6.9 及以上的 QML / Quick / DBus / ShaderTools、LibTaskManager、KWayland、KF6 WindowSystem、KF6 Config、GTK 3、gtk-layer-shell 和 pkg-config。集成测试另需 Python 3、dbus-python、PyGObject、dbus-run-session、qml6、qdbus6 和可运行的 KWin Wayland。使用与本机 KDE 匹配的库，升级 KDE 后如原生插件 ABI 改变需重新编译。
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
