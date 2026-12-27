@@ -145,7 +145,7 @@ Item {
                             height: 28
                         }
                     }
-                    Item { x: trayIcons.width + 4; width: 22; height: 28 }
+                    Item { id: arrow; property int arrowAnimationDuration: 100; x: trayIcons.width + 4; width: 22; height: 28 }
                 }
                 Item {
                     id: desktopButton
@@ -193,6 +193,64 @@ Item {
         Component {
             id: nativeMark
             Item { property string imagePath: "widgets/tabbar"; width: 80; height: 34 }
+        }
+        Component {
+            id: trayMark
+            Item {
+                property string imagePath: "widgets/tabbar"
+                property Item highlightedItem
+                width: tray.width
+                height: tray.height
+            }
+        }
+        Component {
+            id: traySelection
+            Panel.TraySelection {
+                grid: trayIcons
+                panel: screen
+                duration: 125
+                popup: QtObject { property bool visible: true }
+                backdrop: QtObject {
+                    property int changes: 0
+                    property int center: -1
+                    property int ms: -1
+                    function publishTrayLink(win, x, duration) {
+                        ++changes
+                        center = win ? x : -1
+                        ms = duration
+                    }
+                }
+            }
+        }
+        /**
+         * 首次落位、展开箭头和连续换页各发一次目标。原生高亮动画和悬停不发送新目标。
+         */
+        function test_trayLink() {
+            failOnWarning(/setRunning.*non-root/)
+            // 1. 预先选中网格项目，第一次打开不应从屏幕左侧飞入。
+            const mark = createTemporaryObject(trayMark, tray)
+            const slot = trayIcons.itemAtIndex(1)
+            mark.highlightedItem = slot
+            const line = createTemporaryObject(traySelection, tray, {indicator: mark})
+            const state = line.backdrop
+            tryCompare(state, "center", Math.round(slot.mapToItem(screen, slot.width / 2, 0).x))
+            compare(state.ms, 0)
+            // 2. 即使原生底线覆盖整个托盘，真实入口仍是箭头。短时间反向不排队。
+            mark.highlightedItem = tray
+            tryCompare(state, "center", Math.round(arrow.mapToItem(screen, arrow.width / 2, 0).x))
+            compare(state.ms, 125)
+            mark.x += 14
+            mark.highlightedItem = slot
+            tryCompare(state, "changes", 3)
+            tryCompare(line, "x", slot.mapToItem(tray, slot.width / 2, 0).x - line.width / 2)
+            compare(state.changes, 3)
+            // 3. 弹窗消失后清空，禁用动画时再次展开仍能直接定位。
+            line.popup.visible = false
+            tryCompare(state, "center", -1)
+            line.duration = 0
+            line.popup.visible = true
+            tryCompare(state, "changes", 5)
+            compare(state.ms, 0)
         }
 
         /**

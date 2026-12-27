@@ -1,5 +1,7 @@
 #include <vector>
 #include <QDateTime>
+#include <QHash>
+#include <QTimer>
 #include "TaskSource.h"
 #include <qqml.h>
 #include <abstracttasksmodel.h>
@@ -51,6 +53,37 @@ public:
         }
         // 2. 返回源模型行号，激活仍由原生任务模型处理。
         return island::select_window(entry.toStdString(), name.toStdString(), {windows.data(), windows.size()});
+    }
+
+    /**
+     * 同一轮通知展示只为每个应用匹配一次窗口。点击通知仍由 windowRow 实时选窗。
+     * @param entry 通知的桌面应用标识
+     * @param name 应用显示名，标识无法匹配时参与回退
+     * @return 当前窗口图标，找不到时返回无效值，由每条通知选择自己的备用图标
+     */
+    Q_INVOKABLE QVariant windowIcon(const QString &entry, const QString &name) {
+        // 1. 仅实际查询图标的组件监听任务源，模型变化时立即丢弃本轮结果。
+        auto *model = taskSource();
+        if (!watchingWindows) {
+            const auto invalidate = [this] { windowIcons.clear(); };
+            connect(model, &QAbstractItemModel::dataChanged, this, invalidate);
+            connect(model, &QAbstractItemModel::rowsInserted, this, invalidate);
+            connect(model, &QAbstractItemModel::rowsRemoved, this, invalidate);
+            connect(model, &QAbstractItemModel::rowsMoved, this, invalidate);
+            connect(model, &QAbstractItemModel::modelReset, this, invalidate);
+            connect(model, &QAbstractItemModel::layoutChanged, this, invalidate);
+            watchingWindows = true;
+        }
+
+        // 2. 完整保留匹配条件和未命中结果，下一轮重新读取，不缓存可操作的行号。
+        const auto key = qMakePair(entry, name);
+        const auto found = windowIcons.constFind(key);
+        if (found != windowIcons.cend()) return found.value();
+        if (windowIcons.isEmpty()) QTimer::singleShot(0, this, [this] { windowIcons.clear(); });
+        const int row = windowRow(model, entry, name);
+        const auto icon = row < 0 ? QVariant() : model->index(row, 0).data(Qt::DecorationRole);
+        windowIcons.insert(key, icon);
+        return icon;
     }
 
     /**
@@ -125,6 +158,11 @@ signals:
     void settingsChanged();
 
 private:
+    /**
+     * 仅通知桥订阅窗口变化。图标按桌面标识和应用名复用，任务源析构时仍可清空。
+     */
+    bool watchingWindows = false;
+    QHash<QPair<QString, QString>, QVariant> windowIcons;
     /**
      * 消息匹配与双屏标题复用同一任务源，保持跨屏和跨虚拟桌面访问。
      */

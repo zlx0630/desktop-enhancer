@@ -30,7 +30,7 @@ Item {
     readonly property bool small: anchorItem ? anchorItem.width < 120 : true
     // 由本屏玻璃组件给出边距和可用空间，独立安装时沿用时钟宽度
     readonly property Item glassFace: anchorItem?.children.find(
-        item => item.objectName === "panelClockGlass" && item.visible) ?? null
+        item => item?.objectName === "panelClockGlass" && item.visible) ?? null
     // 时钟两侧的实际边距，单位为逻辑像素
     readonly property int inset: glassFace?.inset ?? (small ? 12 : 14)
     readonly property real edge: anchorItem?.parent ? anchorItem.x + anchorItem.width + anchorItem.parent.x + inset : 0

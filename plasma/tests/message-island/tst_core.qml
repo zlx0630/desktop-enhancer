@@ -19,6 +19,13 @@ TestCase {
         compare(rules.nextCount(3, "app", "app", true), 3)
         compare(rules.windowRow(null,"",""), -1)
     }
+    function test_missingWindowIcon() {
+        // 同一轮内重复未命中时，仍让每条通知自行回退，点击也不能指向其他窗口。
+        const entry = "org.zlx.test.missing"
+        verify(!rules.windowIcon(entry, "Missing"))
+        verify(!rules.windowIcon(entry, "Missing"))
+        compare(rules.windowRow(rules.taskSource, entry, "Missing"), -1)
+    }
     function test_read() {
         verify(rules.unread(false, new Date(101), new Date(100)))
         verify(!rules.unread(false, new Date(100), new Date(100)))

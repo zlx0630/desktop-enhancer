@@ -45,11 +45,14 @@ function origin(w) {
 function play(w, state, from) {
     // 1. 缩放和位移使用相同的缓动曲线，使顶边贴住图标，避免从窗口中心突然放大。
     const frame = w.geometry;
-    const shrink = 0.82;
+    /**
+     * 限制缩放幅度，日历和托盘底边的行程最多为 36 个逻辑像素
+     */
+    const shrink = Math.min(0.08, 36 / Math.max(1, frame.height + frame.y - state.anchor.y));
     const dx = state.anchor.x - frame.x - frame.width / 2;
     const dy = state.anchor.y - frame.y - frame.height / 2;
     const to = state.closing ? 0 : 1;
-    state.duration = Math.max(1, Math.round(animationTime(state.closing ? 150 : 210) * Math.abs(to - from)));
+    state.duration = Math.max(1, Math.round(animationTime(state.closing ? 120 : 170) * Math.abs(to - from)));
     state.started = Date.now();
 
     // 2. 仅在变形时保留弹窗的背景模糊，关闭时由合成器暂存最后一帧。

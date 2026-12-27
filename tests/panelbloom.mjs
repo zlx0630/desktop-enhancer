@@ -39,17 +39,18 @@ test("托盘靠近边界时按点击位置展开，指针移开后仍按原点�
     const {effects, effect, popup, calls} = setup();
     const w = popup();
     effects.windowAdded.emit(w);
-    assert.equal(calls[0].duration, 210);
+    assert.equal(calls[0].duration, 170);
     const [scale, offset] = calls[0].animations;
-    assert.equal(offset.from.value1, (-55 - (-456 + 224)) * (1 - scale.from));
-    assert.equal(offset.from.value2, (-160 - (-154 + 224)) * (1 - scale.from));
+    assert.ok(scale.from >= 0.92 && scale.from < 1 && scale.to === 1);
+    assert.ok(Math.abs(offset.from.value1 - (-55 - (-456 + 224)) * (1 - scale.from)) < 1e-6);
+    assert.ok(Math.abs(offset.from.value2 - (-160 - (-154 + 224)) * (1 - scale.from)) < 1e-6);
     assert.equal(w.forcedBlur, true);
     effect.animationEnded.emit(w);
     assert.equal(w.forcedBlur, null);
     effects.cursorPos = {x: 1350, y: 50};
     w.deleted = true;
     effects.windowClosed.emit(w);
-    assert.equal(calls[1].duration, 150);
+    assert.equal(calls[1].duration, 120);
     assert.equal(calls[1].keepAlive, true);
     assert.deepEqual(calls[1].animations[1].to, offset.from);
     effect.animationEnded.emit(w);
@@ -62,9 +63,11 @@ test("快速关闭接续当前比例，跨屏互不打断，同屏换图标时�
     const {effects, popup, calls, cancelled, advance} = setup();
     const w = popup();
     effects.windowAdded.emit(w);
-    advance(105);
+    advance(85);
     effects.windowClosed.emit(w);
     assert.equal(calls[1].animations[2].from, 0.875);
+    assert.equal(calls[1].duration, 105);
+    assert.equal(calls[1].animations[0].from, 1 - (1 - calls[0].animations[0].from) * 0.125);
     effects.windowAdded.emit(popup(1));
     assert.equal(calls[2].animations[1].from.value1, 0);
     assert.deepEqual(cancelled, [1]);
@@ -73,6 +76,16 @@ test("快速关闭接续当前比例，跨屏互不打断，同屏换图标时�
     assert.equal(w.forcedBlur, null);
     effects.screenAboutToLock.emit();
     assert.deepEqual(cancelled, [1, 2, 3, 4]);
+});
+
+test("大型日历按实际高度限制行程，保留系统动画速度", () => {
+    const {effects, popup, calls} = setup();
+    effects.animationTimeFactor = 0.5;
+    const w = popup();
+    w.geometry.height = 960;
+    effects.windowAdded.emit(w);
+    assert.equal(calls[0].duration, 85);
+    assert.ok(Math.abs((1 - calls[0].animations[0].from) * (960 + 6) - 36) < 1e-6);
 });
 
 test("原生滑动、非顶栏、菜单、其他应用和关闭动画的会话都不接管", () => {

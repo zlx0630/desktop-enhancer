@@ -32,7 +32,7 @@ public:
         connect(source.get(), &TaskSource::titleEnabledChanged, this, [this] {
             // 标题和玻璃均关闭后断开面板视图，其他屏幕和通知使用的任务源保持有效。
             tasks.setSourceModel((enabled() || glass) ? taskSource() : nullptr);
-            update.start(0);
+            scheduleSelection();
             emit settingsChanged();
         });
         if (enabled()) tasks.setSourceModel(taskSource());
@@ -52,13 +52,12 @@ public:
         // 2. 同一事件循环内的移屏、失焦和重排合并刷新，空闲时不轮询。
         update.setSingleShot(true);
         connect(&update, &QTimer::timeout, this, &WindowTitle::refresh);
-        auto schedule = [this] { update.start(0); };
         connect(&tasks, &Tasks::dataChanged, this, &WindowTitle::tasksChanged);
-        connect(&tasks, &Tasks::rowsInserted, this, schedule);
-        connect(&tasks, &Tasks::rowsRemoved, this, schedule);
-        connect(&tasks, &Tasks::rowsMoved, this, schedule);
-        connect(&tasks, &Tasks::modelReset, this, schedule);
-        connect(&tasks, &Tasks::layoutChanged, this, schedule);
+        connect(&tasks, &Tasks::rowsInserted, this, &WindowTitle::scheduleSelection);
+        connect(&tasks, &Tasks::rowsRemoved, this, &WindowTitle::scheduleSelection);
+        connect(&tasks, &Tasks::rowsMoved, this, &WindowTitle::scheduleSelection);
+        connect(&tasks, &Tasks::modelReset, this, &WindowTitle::scheduleSelection);
+        connect(&tasks, &Tasks::layoutChanged, this, &WindowTitle::scheduleSelection);
     }
 
     ~WindowTitle() override {
@@ -78,7 +77,7 @@ public:
         tasks.setScreenGeometry(rect);
         syncDesktop();
         emit screenChanged();
-        update.start(0);
+        scheduleSelection();
     }
     QString caption() const { return text; }
     QVariant icon() const { return decoration; }
@@ -90,8 +89,8 @@ public:
         glass = value;
         if (!enabled()) {
             tasks.setSourceModel(glass ? taskSource() : nullptr);
-            update.start(0);
         }
+        scheduleSelection();
         emit glassEnabledChanged();
     }
 
@@ -158,6 +157,12 @@ signals:
     void screenChanged();
 
 private:
+    /** 同一轮内的移屏、焦点或模型变化优先于已排队的标题更新。 */
+    void scheduleSelection() {
+        selectionPending = true;
+        if (!update.isActive()) update.start(0);
+    }
+
     /**
      * 只合并可能改变本屏窗口选择或标题内容的更新。
      * @param first 变更范围的首行
@@ -165,20 +170,21 @@ private:
      * @param roles 发生变化的属性，空列表表示整行可能已变
      */
     void tasksChanged(const QModelIndex &first, const QModelIndex &last, const QList<int> &roles) {
-        // 1. 已排队的刷新将读取最新快照，不重复重启定时器。
-        if (update.isActive()) return;
+        // 1. 只有已排队的全量选窗能覆盖后续所有变化。
+        if (selectionPending) return;
         if (roles.isEmpty()) {
-            update.start(0);
+            scheduleSelection();
             return;
         }
 
-        // 2. 移屏和焦点变化需要重新选窗，其他窗口仅改标题或图标时跳过。
+        // 2. 标题和焦点可能一起变化，检查完所有角色才能只更新当前窗口。
+        bool contentChanged = false;
         for (int role : roles) {
             switch (role) {
             case Qt::DisplayRole:
             case Qt::DecorationRole:
             case Role::AppName:
-                if (!shown.isValid() || shown.row() < first.row() || shown.row() > last.row()) continue;
+                contentChanged = shown.isValid() && shown.row() >= first.row() && shown.row() <= last.row();
                 break;
             case Role::ScreenGeometry:
             case Role::Geometry:
@@ -192,13 +198,11 @@ private:
             case Role::IsActive:
             case Role::LastActivated:
             case Role::StackingOrder:
-                break;
-            default:
-                continue;
+                scheduleSelection();
+                return;
             }
-            update.start(0);
-            return;
         }
+        if (contentChanged && !update.isActive()) update.start(0);
     }
 
     /** 仅按面板归属屏幕同步，切屏或切桌面时让 KDE 更新可用任务。 */
@@ -206,7 +210,7 @@ private:
         const auto current = source->desktop.currentDesktopByScreenGeometry(screenRect());
         if (tasks.virtualDesktop() != current) {
             tasks.setVirtualDesktop(current);
-            update.start(0);
+            scheduleSelection();
         }
     }
 
@@ -235,29 +239,43 @@ private:
      * 同步本屏操作目标和显示内容，区分窗口切换和同一窗口内的标题更新。
      */
     void refresh() {
-        // 1. 始终更新操作目标，两个窗口的标题与图标可能相同。
+        // 1. 同窗内容变更只读持久索引，索引失效时回到完整选窗。
+        if (!selectionPending && shown.isValid()) {
+            refreshContent(false);
+            return;
+        }
+        selectionPending = false;
+
+        // 2. 重新选窗时始终更新操作目标，两个窗口的标题与图标可能相同。
         const auto choice = selection();
         if (hasExpanded != choice.expanded) {
             hasExpanded = choice.expanded;
             emit expandedChanged();
         }
         const auto index = tasks.index(choice.selected, 0);
-        const auto label = panel_title::caption(index.data(Role::AppName).toString().toStdString(),
-                                                index.data(Qt::DisplayRole).toString().toStdString());
         // 只有本屏真正取得焦点的窗口能更新使用记录。临时置顶、模型重排和失焦不覆盖它。
         if (index.data(Role::IsActive).toBool()) lastUsed = index;
         if (lastUsed.isValid() && (lastUsed.data(Role::ScreenGeometry).toRect() != screenRect()
                 || lastUsed.data(Role::IsMinimized).toBool())) {
             lastUsed = QPersistentModelIndex();
         }
-        // 2. 窗口删除时持久索引已失效，用上次可用状态识别最后一个窗口关闭。
+        // 3. 窗口删除时持久索引已失效，用上次可用状态识别最后一个窗口关闭。
         const bool switched = shown != index || wasAvailable != index.isValid();
         shown = index;
         if (switched) ++revision;
+        refreshContent(switched);
+    }
 
-        // 3. 在同一窗口内仅刷新真正变化的内容，避免进度和文件名更新反复触发切换。
+    /**
+     * 同步当前窗口的文案和图标，空屏时清空显示内容。
+     * @param switched 是否切换了目标窗口，切换时即使内容相同也要通知面板
+     */
+    void refreshContent(bool switched) {
+        // 1. 同一窗口内只通知实际的内容变化，避免进度更新反复触发切换。
+        const auto label = panel_title::caption(shown.data(Role::AppName).toString().toStdString(),
+                                                shown.data(Qt::DisplayRole).toString().toStdString());
         const auto caption = QString::fromUtf8(label.data(), label.size());
-        const auto icon = index.data(Qt::DecorationRole);
+        const auto icon = shown.data(Qt::DecorationRole);
         if (!switched && text == caption && decoration.metaType() == icon.metaType()) {
             if (icon.metaType() == QMetaType::fromType<QIcon>()) {
                 if (decoration.value<QIcon>().cacheKey() == icon.value<QIcon>().cacheKey()) return;
@@ -265,6 +283,7 @@ private:
                 return;
             }
         }
+        // 2. 标题和图标同时就绪后再通知面板。
         wasAvailable = available();
         text = caption;
         decoration = icon;
@@ -277,6 +296,10 @@ private:
     std::shared_ptr<TaskSource> source = TaskSource::acquire();
     Tasks tasks;
     QTimer update;
+    /**
+     * 定时器触发前，只要有一次变化影响选窗，就必须重建本屏快照。
+     */
+    bool selectionPending = false;
     // 每个组件只记录自己的活动窗口，模型删行或桌面切换移除窗口时索引自动失效。
     QPersistentModelIndex lastUsed;
     QPersistentModelIndex shown;

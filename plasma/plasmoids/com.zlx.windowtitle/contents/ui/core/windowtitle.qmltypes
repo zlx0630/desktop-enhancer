@@ -12,6 +12,12 @@ Module {
         Property { name: "pointerPosition"; type: "QVariant"; isReadonly: true; read: "pointerPosition"; notify: "pointerPositionChanged" }
         Method { name: "publishIcons"; Parameter { name: "areas"; type: "QVector4D" } }
         Method { name: "publishTrayIcons"; Parameter { name: "boxes"; type: "int"; isList: true } }
+        Method {
+            name: "publishTrayLink"
+            Parameter { name: "popup"; type: "QWindow"; isPointer: true }
+            Parameter { name: "center"; type: "int" }
+            Parameter { name: "duration"; type: "int" }
+        }
         Signal { name: "panelChanged" }
         Signal { name: "enabledChanged" }
         Signal { name: "sourceChanged" }

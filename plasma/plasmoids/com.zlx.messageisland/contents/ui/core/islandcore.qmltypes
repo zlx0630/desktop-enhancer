@@ -22,6 +22,12 @@ Module {
             Parameter { name: "name"; type: "QString" }
         }
         Method {
+            name: "windowIcon"
+            type: "QVariant"
+            Parameter { name: "entry"; type: "QString" }
+            Parameter { name: "name"; type: "QString" }
+        }
+        Method {
             name: "trayService"
             type: "QString"
             Parameter { name: "model"; type: "QAbstractItemModel"; isPointer: true }

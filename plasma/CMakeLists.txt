@@ -1,5 +1,6 @@
 find_package(Qt6 6.9 REQUIRED COMPONENTS Concurrent Gui Qml Quick)
 find_package(KF6Config REQUIRED)
+find_package(KWayland REQUIRED)
 find_package(LibTaskManager REQUIRED)
 find_program(PLASMA_QMLTEST qmltestrunner HINTS /usr/lib/qt6/bin REQUIRED)
 
@@ -25,7 +26,7 @@ endfunction()
 
 panel_plugin(windowtitle com.zlx.windowtitle qt/TitlePlugin.cpp)
 target_sources(windowtitle PRIVATE qt/PanelBackdrop.cpp)
-target_link_libraries(windowtitle PRIVATE Qt6::Concurrent Qt6::Gui Qt6::DBus Qt6::Quick KF6::ConfigCore)
+target_link_libraries(windowtitle PRIVATE Qt6::Concurrent Qt6::Gui Qt6::DBus Qt6::Quick KF6::ConfigCore Plasma::KWaylandClient)
 add_dependencies(windowtitle liquid_glass)
 panel_plugin(islandcore com.zlx.messageisland qt/CorePlugin.cpp)
 install(DIRECTORY plasmoids/ DESTINATION share/plasma/plasmoids)

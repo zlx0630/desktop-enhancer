@@ -14,7 +14,7 @@ Item {
     required property int margin
     parent: anchorItem?.parent?.parent ?? null
     readonly property Item status: parent?.children.find(
-        item => item.objectName === "messageIslandClock") ?? null
+        item => item?.objectName === "messageIslandClock") ?? null
     // 消息岛留出时间栏时，图标和数值直接在该栏绘制，不创建第二个提示窗口。
     readonly property Item inlineSlot: status?.preview?.meterSlot ?? null
     readonly property bool available: !!anchorItem?.visible && !!anchorItem?.Window.window?.visible
@@ -24,7 +24,7 @@ Item {
     readonly property real edge: anchorItem?.parent ? anchorItem.parent.x + anchorItem.x + anchorItem.width + margin : 0
     // 只在时钟左侧的空隙内展开，不遮挡标题与启动器
     readonly property real capacity: anchorItem?.children.find(
-        item => item.objectName === "panelClockGlass" && item.visible)?.capacity ?? (edge - 8)
+        item => item?.objectName === "panelClockGlass" && item.visible)?.capacity ?? (edge - 8)
     readonly property bool compact: margin === 12
     // 与活动任务共用本屏主色，壁纸还未就绪时使用系统选中色。
     readonly property color accent: {

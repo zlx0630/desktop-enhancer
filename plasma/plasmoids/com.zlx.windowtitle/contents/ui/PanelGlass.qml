@@ -205,8 +205,22 @@ Item {
                 }
             }
             property Instantiator activeLine: Instantiator {
-                active: !!cell.indicator
+                active: !!cell.indicator && !cell.trayMarker
                 delegate: SelectionLine { indicator: cell.indicator }
+            }
+            // 只有系统托盘提供活动入口。日历、歌词和没有入口信息的旧版托盘沿用原标记。
+            readonly property bool trayMarker: plugin === "org.kde.plasma.systemtray"
+                && !!glass.trayGrid && cell.indicator?.highlightedItem !== undefined
+            property Instantiator trayLine: Instantiator {
+                active: cell.trayMarker
+                delegate: TraySelection {
+                    indicator: cell.indicator
+                    grid: glass.trayGrid
+                    panel: glass.panel
+                    popup: cell.popup
+                    backdrop: glass.publishable ? glass.backdrop : null
+                    duration: glass.transitionDuration
+                }
             }
             /**
              * 容器变动时重新定位弹窗。data 列表没有通知信号，不能直接放进属性绑定
@@ -395,10 +409,10 @@ Item {
      * 消息和音量提示都是网格外的浮层。只跟随本屏实际展开的一个，消息优先
      */
     readonly property Item status: grid?.parent?.children.find(
-        item => item.objectName === "messageIslandClock") ?? null
+        item => item?.objectName === "messageIslandClock") ?? null
     // 当前时钟上的通知预览，副屏可能没有
     readonly property Item preview: status?.preview ?? null
-    readonly property Item meter: grid?.parent?.children.find(item => item.objectName === "clockMeter") ?? null
+    readonly property Item meter: grid?.parent?.children.find(item => item?.objectName === "clockMeter") ?? null
     readonly property Item overlay: preview?.visible ? preview : (meter?.visible ? meter : null)
     // 玻璃可透出下层内容。淡出整个原时钟，保留布局、定位与点击入口。
     Binding {

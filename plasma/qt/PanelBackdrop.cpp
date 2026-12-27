@@ -1,5 +1,6 @@
 #include <KConfig>
 #include <KConfigGroup>
+#include <KWayland/Client/surface.h>
 #include <kconfig_version.h>
 #include <QApplicationStatic>
 #include <QColor>
@@ -12,6 +13,7 @@
 #include <QJsonDocument>
 #include <QMetaProperty>
 #include <QMutex>
+#include <QPalette>
 #include <QPointer>
 #include <QQmlEngine>
 #include <QQuickImageProvider>
@@ -41,11 +43,46 @@ struct Wallpaper {
 };
 
 /**
+ * 保留壁纸的色相，按视图底色调整各屏共用的实色选中块。
+ * @param swatch 已选出的壁纸色，灰色壁纸保持中性
+ * @param background 当前视图的实色背景
+ * @return 为输入法白字和切换器浅色字保留对比度的 RGB 色值
+ */
+QString selectionTone(const QColor &swatch, const QColor &background) {
+    // 1. 按线性亮度计算对比度。深底上为 2.5 倍区分度留出量化余量，优先保证白字至少 5 倍。
+    const auto luminance = [](const QColor &color) {
+        const auto linear = [](double c) {
+            return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * linear(color.redF()) + 0.7152 * linear(color.greenF()) + 0.0722 * linear(color.blueF());
+    };
+    const double target = std::min((luminance(background) + 0.05) * 2.55, 1.05 / 5.0) - 0.05;
+
+    // 2. 固定色相和饱和度，只调 HSL 明度。比较发布后的 8 位颜色，避免蓝色截断或白字对比度越界。
+    const float hue = swatch.hslHueF();
+    const float saturation = hue < 0 ? 0.0f : qBound(0.42f, swatch.hslSaturationF(), 0.72f);
+    float low = 0.0f, high = 1.0f;
+    QColor selection(Qt::black);
+    for (int i = 0; i < 10; ++i) {
+        const float level = (low + high) / 2;
+        const QColor candidate = QColor::fromRgb(QColor::fromHslF(hue, saturation, level).rgb());
+        if (luminance(candidate) <= target) {
+            selection = candidate;
+            low = level;
+        } else {
+            high = level;
+        }
+    }
+    return selection.name();
+}
+
+/**
  * 在后台从桌面实际显示的居中区域提取各组件共用的选中底色。
  * @param wallpaper 本地壁纸路径和所在屏幕的逻辑尺寸
+ * @param background 在主线程取得的视图底色
  * @return 可搭配白字的 RGB 色值，读取失败或全透明时返回空值，由组件沿用主题色
  */
-QString wallpaperAccent(const Wallpaper &wallpaper) {
+QString wallpaperAccent(const Wallpaper &wallpaper, const QColor &background) {
     // 1. 轮播图片的后缀可能与内容不符，按文件头识别格式，只解码 JPEG 和 PNG。
     if (!QFileInfo(wallpaper.path).isFile()) return {};
     QImageReader reader(wallpaper.path);
@@ -98,16 +135,12 @@ QString wallpaperAccent(const Wallpaper &wallpaper) {
         }
     }
 
-    // 4. 在发布前统一选中底色。为输入法的亮度上限 0.295 留出 8 位舍入余量，避免它单独压暗。
+    // 4. 只调整最终胜出的颜色，保留取样和计票结果。灰色组可能带少量偏色，统一按无彩色处理。
     const auto &best = *std::ranges::max_element(tones, {}, &Swatch::score);
     if (!best.count) return {};
-    if (&best == &tones.back()) return QStringLiteral("#4b4b4b");
-    const QColor accent(best.red / best.count, best.green / best.count, best.blue / best.count);
-    const QColor tone = QColor::fromHslF(accent.hslHueF(), qBound(0.42f, accent.hslSaturationF(), 0.72f), 0.56f);
-    const float r = tone.redF(), g = tone.greenF(), b = tone.blueF();
-    const float brightness = std::sqrt(0.2126f * r * r + 0.7152f * g * g + 0.0722f * b * b);
-    const float scale = std::min(1.0f, 0.292f / brightness);
-    return QColor::fromRgbF(r * scale, g * scale, b * scale).name();
+    const QColor swatch = &best == &tones.back() ? QColor(Qt::black)
+        : QColor(best.red / best.count, best.green / best.count, best.blue / best.count);
+    return selectionTone(swatch, background);
 }
 
 /**
@@ -123,37 +156,54 @@ void syncKdeAccent(const QColor &accent) {
         general.readEntry("accentColorFromWallpaper", false) ||
         general.readEntry("ColorScheme", QString()) != QStringLiteral("Layan")) return;
 
-    // 2. 选中底与顶栏完全一致，细线和链接在深色背景上单独提亮，保留警告、错误等语义色。
+    // 2. 线条和文字分别控制染色强度。选中行的链接和活动文字也要接近白色，避免提亮底色后看不清。
     const auto mix = [&accent](const QColor &base, double weight) {
         const auto channel = [weight](int from, int to) { return qRound(from + (to - from) * weight); };
         return QStringLiteral("%1,%2,%3").arg(channel(base.red(), accent.red()))
             .arg(channel(base.green(), accent.green())).arg(channel(base.blue(), accent.blue()));
     };
+    const auto writeRoles = [&mix](KConfigGroup group, const QColor &ink, double lineTint, double textTint) {
+        group.writeEntry("DecorationFocus", mix(ink, 0.60 * lineTint));
+        group.writeEntry("DecorationHover", mix(ink, 0.49 * lineTint));
+        group.writeEntry("ForegroundActive", mix(ink, 0.38 * textTint));
+        group.writeEntry("ForegroundLink", mix(ink, 0.28 * textTint));
+        group.writeEntry("ForegroundVisited", mix(ink, 0.43 * textTint));
+    };
+
+    // 3. 选中底与顶栏完全一致，普通深底使用完整层次，保留警告、错误等语义色。
     const QString selection = mix(Qt::white, 1.0);
-    const QString focus = mix(Qt::white, 0.55);
-    const QString text = mix(Qt::white, 0.43);
-    const QString link = mix(Qt::white, 0.30);
     general.writeEntry("DesktopEnhancerAccent", selection);
     general.writeEntry("AccentColor", selection);
-    config.group("Colors:Selection").writeEntry("BackgroundNormal", selection);
-    config.group("Colors:Selection").writeEntry("BackgroundAlternate", selection);
+    auto selected = config.group("Colors:Selection");
+    selected.writeEntry("BackgroundNormal", selection);
+    selected.writeEntry("BackgroundAlternate", selection);
+    writeRoles(selected, Qt::white, 0.40, 0.14);
     config.group("Colors:Button").writeEntry("BackgroundAlternate", selection);
-    for (const char *name : {"Colors:Button", "Colors:Complementary", "Colors:Header", "Colors:Selection",
+    for (const char *name : {"Colors:Button", "Colors:Complementary", "Colors:Header",
                              "Colors:Tooltip", "Colors:View", "Colors:Window"}) {
-        auto group = config.group(name);
-        group.writeEntry("DecorationFocus", focus);
-        group.writeEntry("DecorationHover", focus);
-        group.writeEntry("ForegroundActive", text);
-        group.writeEntry("ForegroundLink", link);
+        writeRoles(config.group(name), Qt::white, 1.0, 1.0);
     }
 
-    // 3. 标题栏只在聚焦时染色，使用固定的 Layan 底色，避免多次轮播叠加上一次的色调。
-    const QString header = mix(QColor(49, 49, 58), 0.24);
-    config.group("Colors:Header").writeEntry("BackgroundNormal", header);
-    config.group("WM").writeEntry("activeBackground", header);
-    config.group("WM").writeEntry("activeBlend", header);
+    // 4. 标题和工具栏沿用 Layan 的中性底色，活动时提亮 5 级，失焦时与 Aurorae 的四分之一叠色一致。
+    const QString active = QStringLiteral("54,54,63");
+    const QString inactive = QStringLiteral("50,50,59");
+    auto header = config.group("Colors:Header");
+    header.writeEntry("BackgroundNormal", active);
+    auto muted = header.group("Inactive");
+    muted.writeEntry("BackgroundNormal", inactive);
+    // 与 Aurorae 的失焦标题字色一致，避免读取旧 WM 颜色的窗口使用过暗的灰字。
+    const QColor inactiveText(200, 200, 200);
+    const QString inactiveForeground = mix(inactiveText, 0.0);
+    muted.writeEntry("ForegroundNormal", inactiveForeground);
+    writeRoles(muted, inactiveText, 0.50, 0.50);
+    auto wm = config.group("WM");
+    wm.writeEntry("activeBackground", active);
+    wm.writeEntry("activeBlend", active);
+    wm.writeEntry("inactiveBackground", inactive);
+    wm.writeEntry("inactiveBlend", inactive);
+    wm.writeEntry("inactiveForeground", inactiveForeground);
 
-    // 4. 所有色值一次落盘，只在实际变更后通知已运行的 KDE 应用重读调色板。
+    // 5. 所有色值一次落盘，只在实际变更后通知已运行的 KDE 应用重读调色板。
     if (!config.isDirty()) return;
 #if KCONFIG_VERSION >= QT_VERSION_CHECK(6, 33, 0)
     const bool saved = config.syncNow();
@@ -263,7 +313,8 @@ private:
             if (!it->pending || !it->image) continue;
             running = it.key();
             it->pending = false;
-            worker.setFuture(QtConcurrent::run(wallpaperAccent, it->source));
+            const QColor background = QGuiApplication::palette().color(QPalette::Active, QPalette::Base);
+            worker.setFuture(QtConcurrent::run(wallpaperAccent, it->source, background));
             return;
         }
     }
@@ -406,6 +457,23 @@ public:
         auto message = QDBusMessage::createTargetedSignal(QStringLiteral("org.kde.KWin"),
             QStringLiteral("/DesktopEnhancer"), QStringLiteral("com.zlx.Desktop.Optics"), QStringLiteral("TrayIcons"));
         message << window->screen()->name() << QVariant::fromValue(boxes);
+        QDBusConnection::sessionBus().send(message);
+    }
+
+    /**
+     * 只在入口切换时把面板内的目标位置交给合成器，弹窗关闭时清除连接。
+     * @param popup 当前系统托盘弹窗，空指针表示收回
+     * @param center 所选图标中心相对面板左侧的逻辑像素
+     * @param duration 本次水平过渡的毫秒数，零表示立即到位
+     */
+    Q_INVOKABLE void publishTrayLink(QWindow *popup, int center, int duration) {
+        if (!window || !window->screen()) return;
+        // 1. 弹窗每次出现都可能重新创建 Wayland 表面，不能复用上一轮的编号。
+        auto *surface = popup && popup->isVisible() ? KWayland::Client::Surface::fromWindow(popup) : nullptr;
+        // 2. 与应用图标保护区一样仅发给本次会话的 KWin，不广播窗口内容。
+        auto message = QDBusMessage::createTargetedSignal(QStringLiteral("org.kde.KWin"),
+            QStringLiteral("/DesktopEnhancer"), QStringLiteral("com.zlx.Desktop.Optics"), QStringLiteral("TrayLink"));
+        message << window->screen()->name() << (surface ? surface->id() : 0u) << center << duration;
         QDBusConnection::sessionBus().send(message);
     }
 

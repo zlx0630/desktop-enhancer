@@ -100,14 +100,16 @@ Item {
 
     /**
      * 沿用已运行窗口的图标，找不到时再回退到通知提供的本地图标。
+     * @param popup 预览或列表中的单条通知
+     * @return 窗口图标、通知本地图标名或通用通知图标名
      */
     function appIcon(popup) {
+        // 1. 同一轮展示的同应用通知共享窗口匹配结果。
         const entry = popup.desktopEntry
-        const target = findWindow(entry, popup.applicationName)
-        if (target) {
-            const icon = windows.data(target, Qt.DecorationRole)
-            if (icon) return icon
-        }
+        const icon = rules.windowIcon(entry || "", popup.applicationName || "")
+        if (icon) return icon
+
+        // 2. 同一应用的各条通知可以提供不同图标，逐条回退。
         for (const name of [popup.applicationIconName, popup.iconName, entry]) {
             if (typeof name === "string" && name && !name.includes("://")) return name
         }
