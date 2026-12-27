@@ -18,6 +18,7 @@
 #include <QDBusConnection>
 #include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
+#include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QPointer>
 #include <QRegion>
@@ -25,6 +26,7 @@
 #include <QWindow>
 #include <algorithm>
 #include <array>
+#include <cmath>
 
 namespace KWin {
 namespace {
@@ -185,6 +187,29 @@ class Optics final : public OffscreenEffect {
     QHash<QString, QList<Rect>> panelSections;
     // 同一行共用底图采样点。只在候选窗仍可见时补齐它的局部重绘，不保留窗口所有权。
     QPointer<EffectWindow> candidateWindow;
+    // 只跟踪当前候选窗的内容更新，驱动猫耳、微光猫眼、顶边流光与嘿咻滚珠的弹性物理。
+    QMetaObject::Connection candidateDamage;
+    struct ImeState {
+        QElapsedTimer clock;
+        qint64 lastTickMs = 0;
+        qint64 lastPulseMs = -10000;
+        qint64 holdUntilMs = 0;
+        int pulseCount = 0;
+        float earGrow = 0;
+        float earVel = 0;
+        float twitchL = 0;
+        float twitchLV = 0;
+        float twitchR = 0;
+        float twitchRV = 0;
+        float streakProg = 2;
+        float earGlow = 0;
+        float blinkTimer = 0;
+        float blinkProg = 0;
+        float beadSquash = 0;
+        float beadSquashV = 0;
+        float miniLife = 0;
+        bool active = false;
+    } ime;
     // 仅保存每个输出的主色，壁纸采样及文件访问均由 Plasma 完成。
     QHash<QString, QVector3D> accents;
     quint64 paletteGeneration = 0;
@@ -406,6 +431,12 @@ public:
         const auto accent = frame.candidate && window->screen()
             ? accents.value(window->screen()->name()) : QVector3D();
         ink->setUniform("accent", accent);
+        QVector4D imeEars(0, 0, 0, 0);
+        QVector4D imeFx(2, 1, 0, 0);
+        if (frame.candidate && !accent.isNull())
+            stepIme(frame.bounds, window->frameGeometry().rounded(), imeEars, imeFx);
+        ink->setUniform("imeEars", imeEars);
+        ink->setUniform("imeFx", imeFx);
 
         // 3. 单元零由 KWin 绑定前景。只在绘制这扇窗口时复用背景纹理，不读回 CPU。
         ink->setUniform("sampler", 0);
@@ -540,6 +571,82 @@ private:
         return type == TransferFunction::sRGB || type == TransferFunction::gamma22;
     }
 
+    /**
+     * 只在候选窗实际绘制时推进猫耳、流光、眨眼和嘿咻滚珠的弹性状态，收敛后停止请求重绘。
+     * @param bounds 本次候选窗的玻璃范围，单位为逻辑像素
+     * @param frameGeom 含四周阴影留白的完整候选窗范围，用于同步重绘顶边猫耳
+     * @param earsOut 输出 (earGrow, twitchL, twitchR, earGlow)
+     * @param fxOut 输出 (streakProg, blinkScale, beadSquash, miniLife)
+     */
+    void stepIme(const Rect &bounds, const Rect &frameGeom, QVector4D &earsOut, QVector4D &fxOut) {
+        earsOut = QVector4D(0, 0, 0, 0);
+        fxOut = QVector4D(2, 1, 0, 0);
+        // 1. 排除中英文单行提示与窄窗；系统关闭动画时不追加重绘。
+        const int scaleMs = animationTime(std::chrono::milliseconds(100)).count();
+        if (!ime.active || bounds.height() < 60 || bounds.width() < 110 || scaleMs <= 1) return;
+
+        // 2. 按真实帧间隔和系统动画倍率推进弹簧，避免跨帧抖动。
+        const float speed = std::max(0.25f, scaleMs / 100.0f);
+        const qint64 now = ime.clock.elapsed();
+        const float dt = std::clamp((now - ime.lastTickMs) / 1000.0f, 0.001f, 0.05f) / speed;
+        ime.lastTickMs = now;
+
+        const float targetGrow = (now < ime.holdUntilMs) ? 1.0f : 0.0f;
+        const float kGrow = targetGrow > ime.earGrow ? 320.0f : 120.0f;
+        const float dGrow = targetGrow > ime.earGrow ? 20.0f : 17.0f;
+        ime.earVel += ((targetGrow - ime.earGrow) * kGrow - ime.earVel * dGrow) * dt;
+        ime.earGrow = std::clamp(ime.earGrow + ime.earVel * dt, 0.0f, 1.15f);
+
+        ime.twitchLV += (-ime.twitchL * 360.0f - ime.twitchLV * 16.0f) * dt;
+        ime.twitchL = std::clamp(ime.twitchL + ime.twitchLV * dt, -0.35f, 0.35f);
+        ime.twitchRV += (-ime.twitchR * 360.0f - ime.twitchRV * 16.0f) * dt;
+        ime.twitchR = std::clamp(ime.twitchR + ime.twitchRV * dt, -0.35f, 0.35f);
+
+        if (ime.streakProg < 1.0f) {
+            const float prev = ime.streakProg;
+            ime.streakProg += dt / 0.21f;
+            if (prev < 0.82f && ime.streakProg >= 0.82f) ime.earGlow = 1.0f;
+        }
+        ime.earGlow *= std::exp(-dt / 0.22f);
+
+        if (ime.earGrow > 0.35f) {
+            ime.blinkTimer += dt;
+            if (ime.blinkTimer > 2.6f) {
+                ime.blinkTimer = 0.0f;
+                ime.blinkProg = 1.0f;
+            }
+        }
+        if (ime.blinkProg > 0.0f) ime.blinkProg = std::max(0.0f, ime.blinkProg - dt / 0.16f);
+        const float blinkScale = ime.blinkProg > 0.0f
+            ? std::abs(std::cos(3.14159265f * ime.blinkProg)) : 1.0f;
+
+        ime.beadSquashV += (-ime.beadSquash * 420.0f - ime.beadSquashV * 16.0f) * dt;
+        ime.beadSquash = std::clamp(ime.beadSquash + ime.beadSquashV * dt, -1.5f, 1.5f);
+        ime.miniLife = std::max(0.0f, ime.miniLife - dt / 0.34f);
+
+        // 3. 全部弹性收敛后清零并休眠，静止候选窗不产生额外重绘。
+        const bool settled = now >= ime.holdUntilMs
+            && ime.earGrow < 0.004f && std::abs(ime.earVel) < 0.02f
+            && std::abs(ime.twitchL) < 0.004f && std::abs(ime.twitchR) < 0.004f
+            && ime.streakProg >= 1.0f && ime.earGlow < 0.01f
+            && std::abs(ime.beadSquash) < 0.01f && std::abs(ime.beadSquashV) < 0.05f
+            && ime.miniLife <= 0.0f;
+        if (settled) {
+            ime.earGrow = ime.earVel = 0;
+            ime.twitchL = ime.twitchLV = ime.twitchR = ime.twitchRV = 0;
+            ime.streakProg = 2.0f;
+            ime.earGlow = 0;
+            ime.blinkTimer = ime.blinkProg = 0;
+            ime.beadSquash = ime.beadSquashV = ime.miniLife = 0;
+            ime.active = false;
+            return;
+        }
+
+        effects->addRepaint(frameGeom);
+        earsOut = QVector4D(ime.earGrow, ime.twitchL, ime.twitchR, ime.earGlow);
+        fxOut = QVector4D(ime.streakProg, blinkScale, ime.beadSquash, ime.miniLife);
+    }
+
     void prepare(Frame &frame, const RenderViewport &view, EffectWindow *window, const Region &damage);
     bool paintLens(Frame &frame, const RenderTarget &target, const RenderViewport &view, float opacity);
     void paintEdges(const RenderTarget &target, const RenderViewport &view, const Region &damage);
@@ -646,7 +753,32 @@ void Optics::prepare(Frame &frame, const RenderViewport &view, EffectWindow *win
                      : (bounds.width() > 1920 || bounds.height() > 1200)) return;
     const auto repaint = damage == Region::infinite() ? Region(bounds) : view.mapFromDeviceCoordinatesContained(damage) & bounds;
     if (repaint.isEmpty() || repaint.rects().size() > 24) return;
-    if (frame.candidate) candidateWindow = window;
+    if (frame.candidate && candidateWindow != window) {
+        // 只响应输入法交付的新画面，切换候选窗时重置物理状态，避免跨窗串味。
+        disconnect(candidateDamage);
+        candidateWindow = window;
+        ime = ImeState{};
+        candidateDamage = connect(window, &EffectWindow::windowDamaged, this, [this] {
+            const int scaleMs = animationTime(std::chrono::milliseconds(200)).count();
+            if (scaleMs <= 1) return;
+            if (!ime.clock.isValid()) ime.clock.start();
+            const float speed = std::max(0.25f, scaleMs / 200.0f);
+            const qint64 now = ime.clock.elapsed();
+            const bool rapid = (now - ime.lastPulseMs) < qint64(280.0f * speed);
+            ime.lastPulseMs = now;
+            ++ime.pulseCount;
+            ime.holdUntilMs = now + qint64(680.0f * speed);
+            if (ime.pulseCount & 1) ime.twitchLV = std::clamp(ime.twitchLV + 0.24f, -0.55f, 0.55f);
+            else ime.twitchRV = std::clamp(ime.twitchRV + 0.24f, -0.55f, 0.55f);
+            ime.streakProg = 0.0f;
+            ime.beadSquashV = std::clamp(ime.beadSquashV - 14.0f, -24.0f, 24.0f);
+            if (rapid && ime.miniLife <= 0.15f) ime.miniLife = 1.0f;
+            if (!ime.active) {
+                ime.active = true;
+                ime.lastTickMs = now;
+            }
+        });
+    }
     if (panel && window->screen()) {
         // 遮罩最多有 24 段。首次布局或只重绘局部时，选每段本帧最大的一块有效底图，避免读到另一屏的旧纹理。
         std::sort(boxes.begin(), boxes.end(), [](const Rect &a, const Rect &b) { return a.left() < b.left(); });
@@ -749,7 +881,9 @@ bool Optics::paintLens(Frame &frame, const RenderTarget &target, const RenderVie
     shader->setUniform("backdrop", 0);
     shader->setUniform("texel", QVector2D(1.0f / size.width(), 1.0f / size.height()));
     shader->setUniform("opacity", opacity);
-    shader->setUniform("panel", panel ? 1.0f : 0.0f);
+    // 候选窗紧贴文字，折射位移从最多 3.2 收到 2.6 个逻辑像素。
+    const float popupWidth = frame.candidate ? 6.5f : 8.0f;
+    shader->setUniform("refractionWidth", panel ? 5.0f : popupWidth);
     shader->setUniform("cornerRadius", frame.radius);
     const auto uniform = [](const Rect &r) { return QVector4D(r.x(), r.y(), r.width(), r.height()); };
     Rect lastDirty;

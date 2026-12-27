@@ -135,7 +135,7 @@ qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.supportInformation zlx_optics 
 
 切换任务时，选中底色沿移动方向拉伸，最大宽度为目标宽度的 1.34 倍。快速折返时从当前轮廓继续，大跨度切换则在目标位置展开。按压反馈复用 Plasma 的点击处理器，系统关闭动画时直接就位。
 
-可选的 [KWin 折射特效](glass/optics/Optics.cpp) 采样玻璃下方经过系统模糊的实际画面，包含壁纸和被遮挡的窗口。[边缘着色器](glass/optics/lens.frag) 只在顶栏和弹窗边缘的 5 和 8 个逻辑像素内折射，向内位移最多为带宽的 40%。实时背景和顶栏的[壁纸回退](glass/liquid.frag)都使用取样原色，不向左边和上边叠加白光。热切换后可用下方的特效信息命令检查 `shaderRoot` 是否为 `:/zlx-optics/continuous/`。本机在 `kwinrc` 的 `[Effect-blur]` 中使用 `BlurStrength=6`、`NoiseStrength=0` 和 `Saturation=100`。最后一项让所有请求 KWin 模糊的窗口保留底图原有的饱和度。
+可选的 [KWin 折射特效](glass/optics/Optics.cpp) 采样玻璃下方经过系统模糊的实际画面，包含壁纸和被遮挡的窗口。[边缘着色器](glass/optics/lens.frag) 在顶栏、输入法候选窗和其他弹窗边缘分别使用 5、6.5 和 8 个逻辑像素的折射带，向内位移最多为带宽的 40%。实时背景和顶栏的[壁纸回退](glass/liquid.frag)都使用取样原色，不向左边和上边叠加白光。热切换后可用下方的特效信息命令检查 `shaderRoot` 是否为 `:/zlx-optics/ime-cat/`。本机在 `kwinrc` 的 `[Effect-blur]` 中使用 `BlurStrength=6`、`NoiseStrength=0` 和 `Saturation=100`。最后一项让所有请求 KWin 模糊的窗口保留底图原有的饱和度。
 
 [前景着色器](glass/optics/ink.frag) 复用同一份底图，按局部明暗调整浅色文字和单色符号。每次绘制按合成目标的参考白换算亮度阈值，避免 HDR 屏幕上的浅色区域保留白字。顶栏按玻璃分段，在每段本帧有效区域的中线上均匀取五点，使用平均背景色决定整段字色。局部更新会补齐相交段的重绘范围，空闲时没有额外刷新。托盘等弹窗还会从文字周围估算半透明高亮的底色，只对笔画反色，实色选中块沿用原配色。浅底上的文字转为炭灰后，着色器按笔画覆盖率轻微加深半透明边缘，不向字形外扩展。深底白字和系统字体设置保持不变。顶栏在自适应生效时撤下文字底影。标题和任务的图标、托盘应用图标、消息列表图标列、切换器图标和窗口画面通过布局区域排除。同步更新 `libwindowtitle.so`、顶栏 QML 和 KWin 特效。顶栏按屏幕发送图标位置，布局变化后合并更新。相邻托盘应用合并为一个保护区，每屏最多处理 32 个区域，系统符号继续跟随背景明暗。Fcitx 独立候选窗通过[流光主题](extras/ime/README.md)接入同一特效。
 

@@ -27,6 +27,10 @@ uniform float lumaThreshold;
 uniform bool launcher;
 uniform bool solidSelections;
 uniform vec3 accent;
+// (earGrow, twitchL, twitchR, earGlow)
+uniform vec4 imeEars;
+// (streakProg, blinkScale, beadSquash, miniLife)
+uniform vec4 imeFx;
 
 /**
  * 识别流光选中条的底色和左侧标记，两者与白字混合后仍保留相近的通道差比例。
@@ -38,16 +42,23 @@ bool candidateHighlight(vec3 color) {
     return green > 0.002 && abs(color.b - color.r - green * 0.746) < 0.011 + 0.025 * green;
 }
 
-// Fcitx 已将高亮图片和白字合成一层。用预乘通道差分离底色，保留抗锯齿和左侧标记。
-vec4 candidateSelection(vec4 ink, float green) {
+/**
+ * 从 Fcitx 合成的选中条中分离原有白字，只给左侧标记加光。
+ * @param ink 选中条的预乘颜色
+ * @param light 标记向白色混合的比例
+ * @return 保留原有字形和抗锯齿的选中条颜色
+ */
+vec4 candidateSelection(vec4 ink, float light) {
     // 1. highlight.png 的底色为 (15,150,118,104)，左侧标记为 (49,216,171,249)。
+    float green = ink.g - ink.r;
     float stripe = smoothstep(0.43, 0.60, green);
     float mask = green / mix(135.0 / 255.0, 167.0 / 255.0, stripe);
     float letters = clamp(ink.r - mask * mix(15.0, 49.0, stripe) / 255.0, 0.0, 1.0);
     // 2. 取色器已按候选白字限制底色亮度，直接复用选中色，仅提亮左侧标记。
-    vec3 mark = mix(accent, vec3(1.0), 0.22);
+    vec3 mark = mix(accent, vec3(1.0), light);
     // 3. 只在字形与底色交叠的像素内提高笔画覆盖率，保持字心、圆角和字形边界原样。
-    float fill = min(1.0 - letters, mask * mix(255.0 / 104.0, 1.0, stripe));
+    // stripe 区域原始 alpha 为 249/255，按实际不透明度归一化，以便 light=0 时彻底抹平旧竖条。
+    float fill = min(1.0 - letters, mask * mix(255.0 / 104.0, 255.0 / 249.0, stripe));
     float weight = 0.52 * letters * fill;
     vec3 color = mix(accent, mark, stripe) * (fill - weight) + vec3(letters + weight);
     return vec4(color, fill + letters);
@@ -116,17 +127,80 @@ vec4 candidateSubpixelInk(vec4 ink, vec4 margin, bool selected) {
 }
 
 /**
+ * 让流光竖排的短线和文字采样共用同一条行中线。
+ * @param y 相对模糊区域顶部的逻辑纵坐标
+ * @return 对应候选行的中心纵坐标，单位为逻辑像素
+ */
+float candidateCenter(float y) {
+    // 内容边距 21 减去阴影 16，上下各留 5。12 磅鸿蒙黑体加行距约 31，按实际高度均分以消除取整误差。
+    float height = max(1.0, extent.y - 10.0);
+    float rows = max(1.0, floor(height / 31.0 + 0.5));
+    float pitch = height / rows;
+    float row = clamp(floor((y - 5.0) / pitch), 0.0, rows - 1.0);
+    return 5.0 + (row + 0.5) * pitch;
+}
+
+/**
+ * 在选中行左侧绘制嘿咻滚珠与快打迷你分身，用平直高亮条替代旧绿色竖线。
+ * @param ink 当前选中条的原始像素
+ * @param pixel 相对候选窗玻璃左上角的逻辑坐标
+ * @return 带嘿咻滚珠的选中条颜色，不侵占 x>=20 的候选序号区域
+ */
+vec4 drawCandidateMark(vec4 ink, vec2 pixel) {
+    // 1. 抹平 highlight.png 内烘焙的旧竖条，保留均匀壁纸色选中底块。
+    vec4 resting = candidateSelection(ink, 0.0);
+    float cx = 12.5;
+    float cy = candidateCenter(pixel.y);
+    if (pixel.x < 4.5 || pixel.x > 19.5 || abs(pixel.y - cy) > 14.0) return resting;
+
+    vec4 outCol = resting;
+    // 2. 连续快打时从左上弧线弹出一颗迷你分身气泡。
+    if (imeFx.w > 0.01) {
+        float arc = sin(3.14159265 * imeFx.w);
+        float miniR = 1.85 * clamp(arc * 1.15, 0.0, 1.15);
+        vec2 miniC = vec2(cx - 2.8 - 1.6 * arc, cy - 6.2 * arc);
+        float dm = length(pixel - miniC);
+        float rimA = (1.0 - smoothstep(miniR - 0.35, miniR + 0.85, dm)) * clamp(arc * 1.4, 0.0, 1.0);
+        float coreA = (1.0 - smoothstep(miniR - 0.45, miniR + 0.35, dm)) * clamp(arc * 1.4, 0.0, 1.0);
+        vec4 rimSrc = vec4(vec3(0.95) * rimA, rimA);
+        vec4 coreSrc = vec4(vec3(0.047, 0.055, 0.055) * coreA, coreA);
+        outCol = rimSrc + outCol * (1.0 - rimSrc.a);
+        outCol = coreSrc + outCol * (1.0 - coreSrc.a);
+    }
+
+    // 3. 主嘿咻滚珠（7px）：体积守恒弹性压扁/拉伸 + 壁纸色柔晕 + 白边 + 左上小高光。
+    float sx = clamp(1.0 + imeFx.z * 0.14, 0.74, 1.32);
+    float sy = clamp(1.0 / sx, 0.76, 1.38);
+    vec2 q = (pixel - vec2(cx, cy)) / vec2(sx, sy);
+    float d = length(q);
+    float rCore = 3.25;
+    float haloA = (1.0 - smoothstep(rCore + 0.6, rCore + 2.6, d)) * 0.36;
+    vec3 glowCol = mix(accent, vec3(1.0), 0.35);
+    vec4 haloSrc = vec4(glowCol * haloA, haloA);
+    outCol = haloSrc + outCol * (1.0 - haloSrc.a);
+
+    float rimA = 1.0 - smoothstep(rCore + 0.65, rCore + 1.45, d);
+    vec4 rimSrc = vec4(vec3(0.96) * rimA, rimA);
+    outCol = rimSrc + outCol * (1.0 - rimSrc.a);
+
+    float coreA = 1.0 - smoothstep(rCore - 0.45, rCore + 0.35, d);
+    vec4 coreSrc = vec4(vec3(0.047, 0.055, 0.055) * coreA, coreA);
+    outCol = coreSrc + outCol * (1.0 - coreSrc.a);
+
+    float glintA = (1.0 - smoothstep(0.25, 0.85, length(pixel - vec2(cx - 1.0 * sx, cy - 1.0 * sy)))) * 0.72 * coreA;
+    vec4 glintSrc = vec4(vec3(glintA), glintA);
+    outCol = glintSrc + outCol * (1.0 - glintSrc.a);
+    return outCol;
+}
+
+/**
  * 为流光竖排候选的序号和正文取同一个背景色，避免明暗交界穿过笔画。
  * @param y 相对模糊区域顶部的逻辑纵坐标
  * @return 行中心文字区的背景色，仍在本次输出的参考白空间内
  */
 vec3 candidateBackdrop(float y) {
-    // 1. 内容边距 21 减去阴影 16，上下各留 5。12 磅鸿蒙黑体加行距约 31，按实际高度均分以消除取整误差。
-    float height = max(1.0, extent.y - 10.0);
-    float rows = max(1.0, floor(height / 31.0 + 0.5));
-    float pitch = height / rows;
-    float row = clamp(floor((y - 5.0) / pitch), 0.0, rows - 1.0);
-    float center = 5.0 + (row + 0.5) * pitch;
+    // 1. 仅在行中线判断明暗。
+    float center = candidateCenter(y);
     // 2. 从序号到候选文字取三点，避开右侧翻页键和长行末尾的空白。
     float left = min(23.0, extent.x * 0.5);
     float right = clamp(extent.x - 50.0, left, 114.0);
@@ -169,7 +243,7 @@ vec4 adapt(vec4 ink, vec2 pixel) {
             selected = candidateHighlight(margin.rgb);
             if (edge) ink = candidateSubpixelInk(ink, margin, selected);
         }
-        if (themed && candidateHighlight(ink.rgb)) return candidateSelection(ink, ink.g - ink.r);
+        if (themed && candidateHighlight(ink.rgb)) return drawCandidateMark(ink, pixel);
         if (themed && selected && ink.a >= 0.99) return ink;
     }
 
@@ -260,9 +334,156 @@ vec4 adapt(vec4 ink, vec2 pixel) {
     return ink;
 }
 
+/**
+ * 二维三角形精确有符号距离（内部为负，外部为正），用于顶边液态猫耳与内耳柔角。
+ */
+float sdTriangle(vec2 p, vec2 p0, vec2 p1, vec2 p2) {
+    vec2 e0 = p1 - p0, e1 = p2 - p1, e2 = p0 - p2;
+    vec2 v0 = p - p0, v1 = p - p1, v2 = p - p2;
+    vec2 pq0 = v0 - e0 * clamp(dot(v0, e0) / max(dot(e0, e0), 1e-5), 0.0, 1.0);
+    vec2 pq1 = v1 - e1 * clamp(dot(v1, e1) / max(dot(e1, e1), 1e-5), 0.0, 1.0);
+    vec2 pq2 = v2 - e2 * clamp(dot(v2, e2) / max(dot(e2, e2), 1e-5), 0.0, 1.0);
+    float s = sign(e0.x * e2.y - e0.y * e2.x);
+    vec2 d = min(min(
+        vec2(dot(pq0, pq0), s * (v0.x * e0.y - v0.y * e0.x)),
+        vec2(dot(pq1, pq1), s * (v1.x * e1.y - v1.y * e1.x))),
+        vec2(dot(pq2, pq2), s * (v2.x * e2.y - v2.y * e2.x)));
+    return -sqrt(d.x) * sign(d.y);
+}
+
+/**
+ * 多项式平滑并集，让猫耳根部以液态圆弧无缝融进玻璃上沿。
+ */
+float smin(float a, float b, float k) {
+    float h = max(k - abs(a - b), 0.0) / k;
+    return min(a, b) - h * h * k * 0.25;
+}
+
+/**
+ * 在 adapt() 早退之外叠加 D 右上猫耳、顶边流光与自动避让文字的微光猫眼。
+ * @param adaptedInk adapt() 处理后的预乘前景颜色
+ * @param pixel 相对候选窗模糊玻璃左上角的逻辑坐标（阴影区为负值）
+ * @return 叠加 D 装饰后的预乘颜色
+ */
+vec4 overlayCandidateFx(vec4 adaptedInk, vec2 pixel) {
+    if (inputBase <= 0.0 || !any(greaterThan(accent, vec3(0.0)))) return adaptedInk;
+    vec4 outCol = adaptedInk;
+
+    // 1. 右上液态玻璃猫耳（完全落在顶部 16px ShadowMargin 内）。
+    if (imeEars.x > 0.01 && pixel.y >= -16.0 && pixel.y < 0.5
+        && pixel.x >= extent.x - 86.0 && pixel.x <= extent.x - 6.0) {
+        float hL = max(0.0, min(14.0, imeEars.x * 13.5) - abs(imeEars.y) * 2.0);
+        float hR = max(0.0, min(14.0, imeEars.x * 13.5) - abs(imeEars.z) * 2.0);
+        float cxL = extent.x - 62.8 + imeEars.y * 3.0;
+        float cxR = extent.x - 29.2 - imeEars.z * 3.0;
+        float tr = 2.4;
+        float dL = hL > 0.5
+            ? sdTriangle(pixel, vec2(cxL - 11.0, 0.0), vec2(cxL + 11.0, 0.0), vec2(cxL, -max(0.5, hL - tr))) - tr
+            : 100.0;
+        float dR = hR > 0.5
+            ? sdTriangle(pixel, vec2(cxR - 11.0, 0.0), vec2(cxR + 11.0, 0.0), vec2(cxR, -max(0.5, hR - tr))) - tr
+            : 100.0;
+        // 玻璃本体位于 pixel.y >= 0，故本体有符号距离为 -pixel.y（内部为负）。
+        float dOuter = smin(min(dL, dR), -pixel.y, 3.6);
+        float fadeEdge = smoothstep(0.5, -0.5, pixel.y);
+        float bodyMask = (1.0 - smoothstep(-0.55, 0.55, dOuter)) * fadeEdge;
+        if (bodyMask > 0.002) {
+            float sx = clamp(pixel.x, 4.0, extent.x - 4.0);
+            vec2 bgUv = vec2(sx * sampleScale.x, 1.0 - 2.5 * sampleScale.y);
+            vec3 under = textureLod(backdrop, bgUv, 0.0).rgb;
+            bool isLight = dot(under * under, vec3(0.2126, 0.7152, 0.0722)) > lumaThreshold;
+            vec3 baseTone = clamp(under / max(referenceWhite, 0.001), 0.0, 1.0);
+            vec3 glassTint = isLight ? mix(baseTone, vec3(0.96, 0.98, 1.0), 0.52)
+                                     : mix(baseTone, vec3(0.08, 0.10, 0.10), 0.56);
+            glassTint = mix(glassTint, accent, 0.14);
+            float bodyA = (isLight ? 0.80 : 0.72) * bodyMask;
+            vec4 earSrc = vec4(glassTint * bodyA, bodyA);
+
+            // 内耳随流光抵达脉冲微亮。
+            float dInL = hL > 4.2
+                ? sdTriangle(pixel, vec2(cxL - 4.8, -0.6), vec2(cxL + 4.8, -0.6), vec2(cxL, -max(1.5, hL - 3.6))) - 0.8
+                : 100.0;
+            float dInR = hR > 4.2
+                ? sdTriangle(pixel, vec2(cxR - 4.8, -0.6), vec2(cxR + 4.8, -0.6), vec2(cxR, -max(1.5, hR - 3.6))) - 0.8
+                : 100.0;
+            float inMask = (1.0 - smoothstep(-0.5, 0.6, min(dInL, dInR))) * fadeEdge;
+            float inVis = min(smoothstep(4.2, 9.5, hL), 1.0) * step(dInL, dInR)
+                        + min(smoothstep(4.2, 9.5, hR), 1.0) * (1.0 - step(dInL, dInR));
+            vec3 inTone = mix(accent, vec3(1.0), isLight ? 0.20 : 0.36);
+            float inA = inMask * inVis * (0.42 + 0.24 * imeEars.w);
+            earSrc = vec4(inTone * inA, inA) + earSrc * (1.0 - inA);
+
+            // 外缘高光勾边。
+            float rimMask = (1.0 - smoothstep(0.0, 1.35, abs(dOuter))) * fadeEdge;
+            float rimA = (isLight ? 0.86 : 0.56) * rimMask;
+            earSrc = vec4(vec3(rimA), rimA) + earSrc * (1.0 - rimA);
+            outCol = earSrc + outCol * (1.0 - earSrc.a);
+        }
+    }
+
+    // 2. 顶边壁纸色流光：打字时从左拼音滑向右上猫耳根部。
+    if (imeFx.x >= 0.0 && imeFx.x < 1.0 && pixel.y >= -1.5 && pixel.y <= 2.5
+        && pixel.x >= 12.0 && pixel.x <= extent.x - 12.0) {
+        float p = imeFx.x;
+        float e = p * p * (3.0 - 2.0 * p);
+        float headX = mix(18.0, extent.x - 24.0, e);
+        float tailX = max(14.0, headX - (28.0 * sin(3.14159265 * p) + 6.0));
+        float dx = max(tailX - pixel.x, max(pixel.x - headX, 0.0));
+        float dLine = length(vec2(dx, pixel.y - 0.6));
+        float streakA = (1.0 - smoothstep(0.35, 1.65, dLine)) * sin(3.14159265 * p) * 0.88;
+        if (streakA > 0.002) {
+            vec2 bgUv = vec2(clamp(pixel.x, 4.0, extent.x - 4.0) * sampleScale.x, 1.0 - 2.5 * sampleScale.y);
+            vec3 under = textureLod(backdrop, bgUv, 0.0).rgb;
+            bool isLight = dot(under * under, vec3(0.2126, 0.7152, 0.0722)) > lumaThreshold;
+            vec3 sCol = isLight ? accent : mix(accent, vec3(1.0), 0.45);
+            vec4 sSrc = vec4(sCol * streakA, streakA);
+            outCol = sSrc + outCol * (1.0 - sSrc.a);
+        }
+    }
+
+    // 3. 右上双耳正下方极简微光猫眼（遇长拼音文字自动避让）。
+    if (imeEars.x > 0.18 && pixel.y >= 4.0 && pixel.y <= 34.0
+        && pixel.x >= extent.x - 70.0 && pixel.x <= extent.x - 22.0) {
+        float eyeY = candidateCenter(15.0);
+        // 在眼区四点探测原生字形亮度，避免覆盖长拼音或提示字。
+        vec4 p1 = textureLod(sampler, vec2((extent.x - 58.0 - windowBox.x) / windowBox.z, 1.0 - (eyeY - windowBox.y) / windowBox.w), 0.0);
+        vec4 p2 = textureLod(sampler, vec2((extent.x - 46.0 - windowBox.x) / windowBox.z, 1.0 - (eyeY - windowBox.y) / windowBox.w), 0.0);
+        vec4 p3 = textureLod(sampler, vec2((extent.x - 34.0 - windowBox.x) / windowBox.z, 1.0 - (eyeY - windowBox.y) / windowBox.w), 0.0);
+        vec4 p4 = textureLod(sampler, vec2((extent.x - 46.0 - windowBox.x) / windowBox.z, 1.0 - (eyeY - 4.0 - windowBox.y) / windowBox.w), 0.0);
+        float textSig = max(max(max(p1.r, max(p1.g, p1.b)), max(p2.r, max(p2.g, p2.b))),
+                            max(max(p3.r, max(p3.g, p3.b)), max(p4.r, max(p4.g, p4.b))));
+        if (textSig <= 0.10) {
+            float rx = 3.1;
+            float ry = max(0.45, 2.35 * imeFx.y);
+            float dEyeL = length((pixel - vec2(extent.x - 53.5, eyeY)) / vec2(rx, ry)) - 1.0;
+            float dEyeR = length((pixel - vec2(extent.x - 38.5, eyeY)) / vec2(rx, ry)) - 1.0;
+            float eyeVis = smoothstep(0.18, 0.72, imeEars.x);
+            float eyeA = (1.0 - smoothstep(-0.22, 0.28, min(dEyeL, dEyeR))) * eyeVis * 0.92;
+            if (eyeA > 0.002) {
+                vec2 bgUv = vec2((extent.x - 46.0) * sampleScale.x, 1.0 - eyeY * sampleScale.y);
+                vec3 under = textureLod(backdrop, bgUv, 0.0).rgb;
+                bool isLight = dot(under * under, vec3(0.2126, 0.7152, 0.0722)) > lumaThreshold;
+                vec3 eyeCol = isLight ? mix(accent, vec3(0.08, 0.12, 0.18), 0.25)
+                                      : mix(accent, vec3(1.0), 0.42);
+                vec4 eyeSrc = vec4(eyeCol * eyeA, eyeA);
+                if (imeFx.y > 0.45) {
+                    float gL = length(pixel - vec2(extent.x - 54.4, eyeY - 0.8));
+                    float gR = length(pixel - vec2(extent.x - 39.4, eyeY - 0.8));
+                    float glintA = (1.0 - smoothstep(0.35, 0.95, min(gL, gR))) * eyeVis * 0.90;
+                    eyeSrc = vec4(vec3(glintA), glintA) + eyeSrc * (1.0 - glintA);
+                }
+                outCol = eyeSrc + outCol * (1.0 - eyeSrc.a);
+            }
+        }
+    }
+
+    return outCol;
+}
+
 void main() {
     vec2 pixel = windowBox.xy + vec2(texcoord0.x, 1.0 - texcoord0.y) * windowBox.zw;
     vec4 ink = adapt(texture(sampler, texcoord0), pixel);
+    ink = overlayCandidateFx(ink, pixel);
     vec4 color = sourceEncodingToNitsInDestinationColorspace(ink);
     fragColor = nitsToDestinationEncoding(adjustSaturation(color) * modulation);
 }

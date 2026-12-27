@@ -4,7 +4,7 @@ uniform vec2 texel;
 uniform vec4 valid;
 uniform vec4 ambient;
 uniform vec4 box;
-uniform float panel;
+uniform float refractionWidth;
 uniform float cornerRadius;
 uniform float opacity;
 in vec2 pixel;
@@ -22,7 +22,7 @@ void main() {
     if (distanceToRim <= 0.0) discard;
 
     // 2. smoothstep 最大斜率为 1.5，位移取带宽的 40%，采样深度始终递增，避免边缘翻折。
-    float band = min(radius, mix(8.0, 5.0, panel));
+    float band = min(radius, refractionWidth);
     float edge = band > 0.0 ? 1.0 - smoothstep(0.0, band, distanceToRim) : 0.0;
     if (edge <= 0.0) discard;
     vec2 normal = sign(p) * corner / max(arc, 0.001);
