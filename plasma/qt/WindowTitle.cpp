@@ -1,6 +1,5 @@
 #include <qqml.h>
 #include <QRect>
-#include <QPainterPath>
 #include <QRegion>
 #include <vector>
 #include <QDateTime>
@@ -104,14 +103,17 @@ public:
     Q_INVOKABLE QRegion glassMask(const QVariantList &sections, qreal radius, const QPointF &offset) const {
         QRegion mask;
         for (const auto &section : sections) {
-            // 1. 抵消原生偏移，与 LiquidGlass 使用相同的逻辑半径。
-            const auto box = section.toRectF().translated(-offset);
-            if (box.isEmpty()) continue;
-            const auto corner = qMin(radius, qMin(box.width(), box.height()) / 2);
-            // 2. 仅合并实际着色的区域，托盘图标之间不产生连续的模糊条。
-            QPainterPath path;
-            path.addRoundedRect(box, corner, corner);
-            mask += QRegion(path.toFillPolygon().toPolygon());
+            // 1. 只在 Qt 边界对齐坐标，Rust 按每段实际宽高计算圆角内缩。
+            const auto box = section.toRectF().translated(-offset).toRect();
+            const auto rows = panel_title::glass_insets(box.width(), box.height(), radius);
+            // 2. 合并连续等宽的行，保持各段之间透明，避免反复构造细碎的区域。
+            for (std::size_t y = 0; y < rows.size();) {
+                const int inset = rows[y];
+                auto end = y + 1;
+                while (end < rows.size() && rows[end] == inset) ++end;
+                mask += QRect(box.x() + inset, box.y() + int(y), box.width() - 2 * inset, int(end - y));
+                y = end;
+            }
         }
         return mask;
     }

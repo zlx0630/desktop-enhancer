@@ -1,2 +1,2 @@
-module com.zlx.optics
+module org.desktopenhancer.optics
 plugin opticsloader

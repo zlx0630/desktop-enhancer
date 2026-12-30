@@ -1,3 +1,4 @@
+#include "../../glass/TextPublisher.h"
 #include <KWindowEffects>
 #include <QDir>
 #include <QFile>
@@ -49,6 +50,8 @@ int main(int argc, char **argv) {
     // 设置窗口沿用桌面字体，文字渲染与面板保持一致。
     QQuickWindow::setTextRenderType(QQuickWindow::NativeTextRendering);
     app.setApplicationName("desktop-enhancer-settings");
+    if (QDBusConnection::sessionBus().registerService(QStringLiteral("org.desktopenhancer.Desktop.Settings")))
+        new GlassText::Publisher(&app);
     app.setDesktopFileName("desktop-enhancer");
     app.setWindowIcon(QIcon::fromTheme("preferences-desktop-effects"));
     Backend backend;

@@ -20,6 +20,9 @@ public:
     WindowEdges();
     struct Layout {
         QPointer<EffectWindow> front;
+        // 顶栏由同屏的 Plasma 面板提供实时遮罩，面板销毁时自动失效。
+        QPointer<EffectWindow> panel;
+        Rect header;
         std::array<QPointer<EffectWindow>, 2> behind;
         // 被关闭的窗口会先清空弱引用，保留原层数才能识别末页消失。
         int depth = 0;
@@ -52,16 +55,28 @@ public:
     };
     struct Pass {
         QPointer<EffectWindow> front;
+        // 顶栏由同屏的 Plasma 面板提供实时遮罩，面板销毁时自动失效。
+        QPointer<EffectWindow> panel;
+        Rect header;
+        /** 当前帧是否由 KWin 横向滑动桌面。 */
+        bool sliding = false;
+        /** 本屏可见的最大化窗口上沿，桌面间隙保持透明。 */
+        Region slideClip;
+        void includeSlide(const Rect &band, int offset, const Region &clip);
         Rect bottom;
         // 实际需要覆盖的底部区段，完整轮廓仍以 bottom 为准。
         Rect bottomClip;
+        // 只统计主合成中的窗口回调，底边本身不依赖这个回调。
+        bool frontSeen = false;
         Pages pages;
         float turn = 0;
     };
 
-    Pass prepare(LogicalOutput *screen, const RenderViewport &view, Region &damage);
+    Pass prepare(LogicalOutput *screen, const RenderViewport &view, Region &damage, bool sliding);
     int pageCount() const;
 
+    static QList<Rect> shoulders(const Rect &header, QList<Rect> sections);
+    static Rect headerBand(const Rect &frame, const Rect &panel);
     static Rect pageClip(const Rect &bottom, const Rect &dirty);
 
 private:

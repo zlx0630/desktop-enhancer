@@ -24,7 +24,7 @@ cmake --build "$work/build" --parallel 3 --target kwin4_effect_shapecorners shad
 
 # 3. 仅导出独立命名的特效及其两种 GLSL，原有设置模块继续管理圆角配置。
 plugin=kwin4_effect_tilecorners.so
-script="$2/share/kwin/scripts/zlx-tilecorners"
+script="$2/share/kwin/scripts/enhancer-tilecorners"
 install -Dm755 "$work/build/bin/kwin/effects/plugins/$plugin" "$script/contents/plugins/kwin/effects/plugins/$plugin"
 for suffix in .frag _core.frag; do
     install -Dm644 "$work/build/src/shaders/shapecorners$suffix" "$2/share/kwin/shaders/tilecorners$suffix"

@@ -1,6 +1,6 @@
 import QtQuick
 import QtTest
-import "../../plasmoids/com.zlx.messageisland/contents/ui/core" as Core
+import "../../plasmoids/org.desktopenhancer.messageisland/contents/ui/core" as Core
 
 TestCase {
     name: "Core"
@@ -21,7 +21,7 @@ TestCase {
     }
     function test_missingWindowIcon() {
         // 同一轮内重复未命中时，仍让每条通知自行回退，点击也不能指向其他窗口。
-        const entry = "org.zlx.test.missing"
+        const entry = "org.desktopenhancer.test.missing"
         verify(!rules.windowIcon(entry, "Missing"))
         verify(!rules.windowIcon(entry, "Missing"))
         compare(rules.windowRow(rules.taskSource, entry, "Missing"), -1)

@@ -10,6 +10,7 @@ QtObject {
     }
     property CrossScreen cross: CrossScreen { rules: root.rules }
     property Tiles tiles: Tiles { rules: root.rules }
+    property JetBrainsDesktops projects: JetBrainsDesktops {}
 
     /**
      * 每个普通窗口只注册一组信号，关闭时同时取消所有延迟处理。
@@ -18,6 +19,25 @@ QtObject {
         QtObject {
             id: monitor
             required property var win
+            /**
+             * 新窗口在首次识别项目或用户手动移动后结束恢复阶段。
+             */
+            required property bool restoreProject
+            /**
+             * 等创建参数就绪再读取标题，兼容先创建空窗口再加载项目。
+             */
+            property string project: ""
+            Component.onCompleted: {
+                // 仅在项目身份变化时处理，切换编辑文件不会重复移动窗口。
+                project = Qt.binding(() => root.projects.projectKey(win))
+            }
+            onProjectChanged: {
+                // 恢复可能同步触发桌面变更，先消耗本次移动机会。
+                if (!project) return
+                const restore = restoreProject
+                restoreProject = false
+                root.projects.updateDesktop(win, project, restore)
+            }
             property Connections events: Connections {
                 target: monitor.win
                 function onTileChanged() { root.schedule(monitor.win) }
@@ -25,6 +45,11 @@ QtObject {
                 function onInteractiveMoveResizeFinished() { root.schedule(monitor.win) }
                 function onDesktopsChanged() {
                     root.cross.desktopsChanged(monitor.win)
+                    // 仅在项目身份已识别后结束恢复，避免占位标题期的桌面变动取消记忆恢复。
+                    if (monitor.project) {
+                        monitor.restoreProject = false
+                        root.projects.updateDesktop(monitor.win, monitor.project, false)
+                    }
                     root.schedule(monitor.win)
                 }
                 function onOutputChanged() {
@@ -46,12 +71,14 @@ QtObject {
     }
 
     /**
+     * 注册普通窗口的布局监听，重载时以现有窗口位置为准。
      * @param win 新窗口或脚本启动时已有的窗口
+     * @param restoreProject 仅新建窗口允许恢复项目桌面
      */
-    function watch(win) {
+    function watch(win, restoreProject) {
         // KWin 内部提示条也会触发窗口创建信号，不能让它参与自身的布局计算。
         if (win.normalWindow && !(win.skipSwitcher && !win.resourceClass)) {
-            observer.createObject(root, {win})
+            observer.createObject(root, {win, restoreProject})
             schedule(win)
         }
         if (win.resourceClass === "plasma-window-gaps") scan()
@@ -114,10 +141,10 @@ QtObject {
 
     property Connections events: Connections {
         target: Workspace
-        function onWindowAdded(win) { root.watch(win) }
+        function onWindowAdded(win) { root.watch(win, true) }
         function onWindowActivated() { root.tiles.schedule() }
         function onCurrentDesktopChanged() { root.scan() }
         function onScreensChanged() { root.scan() }
     }
-    Component.onCompleted: Workspace.stackingOrder.forEach(win => root.watch(win))
+    Component.onCompleted: Workspace.stackingOrder.forEach(win => root.watch(win, false))
 }

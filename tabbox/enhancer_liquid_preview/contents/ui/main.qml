@@ -20,15 +20,15 @@ KWin.TabBoxSwitcher {
                 return item.mapToItem(dialog.contentItem, x - margin, y - margin, width + 2 * margin, height + 2 * margin)
             }
             // 实时缩略图不参加字色变换。按预览容器计算可见范围，兼容竖排、缩放和从右到左的布局。
-            readonly property rect zlxPreview: previewBox.visible && previewBox.width && previewBox.height
+            readonly property rect enhancerPreview: previewBox.visible && previewBox.width && previewBox.height
                 ? protectedArea(previewBox, 0, 0, previewBox.width, previewBox.height)
                 : Qt.rect(0, 0, 0, 0)
 
             // 图标列两侧给缩放动画留出间距，正文仍独立适配。
-            readonly property rect zlxIcons: protectedArea(windowList,
+            readonly property rect enhancerIcons: protectedArea(windowList,
                 panel.LayoutMirroring.enabled ? windowList.width - 58 : 0, 0, 58, windowList.height)
             // 选中行已按壁纸色确定字色，滚动和切换时保持底色与文字同步。
-            readonly property rect zlxSelection: selection.visible && selection.wallpaperAccent.a > 0
+            readonly property rect enhancerSelection: selection.visible && selection.wallpaperAccent.a > 0
                 ? protectedArea(windowList, selection.x, selection.y - windowList.contentY, selection.width, selection.height)
                 : Qt.rect(0, 0, 0, 0)
             location: PlasmaCore.Types.Floating

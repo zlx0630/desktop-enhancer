@@ -1,6 +1,6 @@
 import QtQuick
 import QtTest
-import "../../plasmoids/com.zlx.messageisland/contents/ui" as UI
+import "../../plasmoids/org.desktopenhancer.messageisland/contents/ui" as UI
 
 Item {
     id: panel

@@ -29,12 +29,35 @@ mod ffi {
     }
 
     extern "Rust" {
+        fn glass_insets(width: i32, height: i32, radius: f64) -> Vec<i32>;
         fn select(windows: &[Window]) -> Selection;
         fn caption(app: &str, title: &str) -> String;
     }
 }
 
 use ffi::{Selection, Window};
+
+/// 仅在顶栏布局变化时计算一次。把圆角的半透明边缘留给合成器，避免整数遮罩越过玻璃。
+/// @param width 胶囊宽度，单位为逻辑像素
+/// @param height 胶囊高度，单位为逻辑像素
+/// @param radius 面板允许的最大圆角半径
+/// @return 每行左右对称的内缩量。尺寸无效或超出顶栏高度限制时返回空数组。
+fn glass_insets(width: i32, height: i32, radius: f64) -> Vec<i32> {
+    if width <= 0 || !(1..=80).contains(&height) || !radius.is_finite() {
+        return Vec::new();
+    }
+    // 1. 圆弧内收略小于半像素，偶数直径的圆形按钮在四个切点仍保留原始外框。
+    let r = radius.clamp(0.0, f64::from(width.min(height)) / 2.0);
+    let inner = (r - 0.45).max(0.0);
+    // 2. 以像素中心判断是否落在圆内，上下两半共用同一距离，避免多边形取整导致偏斜。
+    (0..height)
+        .map(|y| {
+            let dy = (r - f64::from(y.min(height - 1 - y)) - 0.5).max(0.0);
+            let span = (inner * inner - dy * dy).max(0.0).sqrt();
+            ((r - span - 0.5).ceil() as i32).clamp(0, (width - 1) / 2)
+        })
+        .collect()
+}
 
 /// @param windows 当前桌面的未分组任务
 /// @return 本屏可见窗口及本屏滚轮切换目标

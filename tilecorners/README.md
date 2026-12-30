@@ -37,11 +37,11 @@ tilecorners/build.sh "$upstream" "$stage"
 
 脚本先检查左右、上下、T 形、十字、L 形和非对称分区的角位置、缩放、公共边、拖动距离、反向插值与停止条件，再导出以下文件。脚本不会加载插件或改动桌面配置。
 
-- `share/kwin/scripts/zlx-tilecorners/` 包含本地加载器和独立特效 `contents/plugins/kwin/effects/plugins/kwin4_effect_tilecorners.so`
+- `share/kwin/scripts/enhancer-tilecorners/` 包含本地加载器和独立特效 `contents/plugins/kwin/effects/plugins/kwin4_effect_tilecorners.so`
 - `share/kwin/shaders/tilecorners.frag`
 - `share/kwin/shaders/tilecorners_core.frag`
 
-将暂存的 `share/kwin/` 内容安装到用户数据目录的 `kwin/`。先启用脚本 `zlx-tilecorners`，确认 KWin 的 `listOfEffects` 包含新插件，再停用 `kwin4_effect_shapecorners` 并启用 `kwin4_effect_tilecorners`。脚本只在当前 KWin 进程注册专用目录。它不修改全局 Qt 插件路径，也没有后台轮询。
+将暂存的 `share/kwin/` 内容安装到用户数据目录的 `kwin/`。先启用脚本 `enhancer-tilecorners`，确认 KWin 的 `listOfEffects` 包含新插件，再停用 `kwin4_effect_shapecorners` 并启用 `kwin4_effect_tilecorners`。脚本只在当前 KWin 进程注册专用目录。它不修改全局 Qt 插件路径，也没有后台轮询。
 
 同一会话中更新二进制时，Qt 可能仍持有旧文件映射。先备份当前插件、链接和两份着色器，在脚本的 `contents/versions/` 下为每次构建创建独立子目录并放入同名插件。卸载本地特效，逐个原子替换两份着色器，将原搜索目录中的插件入口原子切换为指向新文件的相对符号链接，再加载同一个特效 ID。回退时同样先卸载，恢复备份的着色器与插件入口，再加载。避免直接写入仍映射中的文件。
 

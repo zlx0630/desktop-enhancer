@@ -12,7 +12,7 @@
 | --- | --- |
 | 旧版 `window-title`、`message-island` 独立源码 | **已替代。** 两个组件仍在顶栏使用，当前安装由本项目的 `plasma/` 提供，共用 `libdesktop_plasma_runtime.so`。独立仓库保留旧源码。 |
 | 旧 KWin 脚本 `fitwindowmargins`、`floatingtiles`、`raiseonscreenchange`、`followcrossscreenshortcut` | **已替代。** 四个脚本仍已安装，开关已禁用。对应功能由已加载的 `desktop-enhancer` 脚本接管。 |
-| Panel Colorizer、旧版 Window Title（`org.kde.windowtitle`） | **已撤出顶栏。** 插件仍已安装。当前顶栏用 `PanelGlass.qml` 和 `com.zlx.windowtitle`。 |
+| Panel Colorizer、旧版 Window Title（`org.kde.windowtitle`） | **已撤出顶栏。** 插件仍已安装。当前顶栏用 `PanelGlass.qml` 和 `org.desktopenhancer.windowtitle`。 |
 | KDE 原生神灯 `magiclamp`、收缩 `squash`、窗口后滑 `slideback`、缩放开关动画 `scale` | **已关闭。** 窗口置前、最小化和还原用 `panellamp`，首次打开和关闭用 `appflow`。 |
 | 窗口切换器的窗口高亮 | **已关闭。** 切换器的 `HighlightWindows=false`，KWin 的 `highlightwindow` 特效仍已加载。 |
 | 同级 `codex-tray` | **本机未发现使用。** 核查时无对应进程、面板实例或应用启动入口，目录里有旧源码及编译产物。 |
@@ -24,7 +24,7 @@
 | --- | --- |
 | 双屏顶栏、标题、灵动岛、四边留白、跨屏和平铺 | **已启用。** 双屏顶栏配置已切到本项目组件，`desktop-enhancer` 已加载，留白服务在运行。 |
 | `panellamp`、`appflow`、`panelbloom`、`draginset`、`screenpass`、`wallfocus` | **已启用。** 微倾、跨屏和景深受节能策略控制。窗口动画中的「焦点提亮」已关闭，聚焦时保留顶栏选中和窗口边缘微光。 |
-| `tabbox/zlx_liquid_preview` | **已启用。** 主切换器 `Alt+Tab` 使用滑动高光和单窗口大图预览，`Meta+Tab` 使用缩略图网格。 |
+| `tabbox/enhancer_liquid_preview` | **已启用。** 主切换器 `Alt+Tab` 使用滑动高光和单窗口大图预览，`Meta+Tab` 使用缩略图网格。 |
 | `extras/ime` 和 `extras/menus` | **已配置。** Fcitx 在用「流光 · 竖排」玻璃主题，状态提示模块已加载。Union 选用 `soft-popups` 及对应样式覆盖。 |
 | `extras/pinshot` | **按需启动。** `Win+Shift+P` 已注册。 |
 | 同级 `lx-manjaro-lyrics` | **按需连接。** LX Music 的用户启动项负责启动歌词服务，两块顶栏随服务状态建立或关闭连接。 |
@@ -52,13 +52,13 @@
 
 ## 竖排窗口切换
 
-`tabbox/zlx_liquid_preview` 使用 KWin 的窗口排序、筛选和键盘操作。窗口标题仅显示在列表中，右侧预览保留窗口原貌。外框最大 1600 × 840 个逻辑像素，列表项至少 60 像素高。可用宽度不足 680 像素时上下排列，预览放不下时只显示列表。
+`tabbox/enhancer_liquid_preview` 使用 KWin 的窗口排序、筛选和键盘操作。窗口标题仅显示在列表中，右侧预览保留窗口原貌。外框最大 1600 × 840 个逻辑像素，列表项至少 60 像素高。可用宽度不足 680 像素时上下排列，预览放不下时只显示列表。
 
-主切换器在 `kwinrc` 的 `[TabBox]` 中使用 `LayoutName=zlx_stable_preview`。外层和左侧选中行复用共享玻璃。选中行使用本屏共用的深色底和浅色字。右侧预览保留窗口原色，缩略图、选中行和图标列随入场缩放同步更新保护范围。
+主切换器在 `kwinrc` 的 `[TabBox]` 中使用 `LayoutName=enhancer_liquid_preview`。外层和左侧选中行复用共享玻璃。选中行使用本屏共用的深色底和浅色字。右侧预览保留窗口原色，缩略图、选中行和图标列随入场缩放同步更新保护范围。
 
 默认速度下，切换器首次出现时用 150 毫秒轻微放大并淡入。之后切换窗口时，右侧预览尺寸保持稳定，旧画面在新画面上淡出，100 毫秒后释放。左侧高光在相邻行间滑动，跨多行跳转时直接到位。快速连按时跳过预览淡化，高光滑动缩短到 50 毫秒。松开 Alt 即释放预览和玻璃背景。关闭系统动画后，切换器直接显示最终状态。
 
-从项目根目录构建并安装切换器及共享材质。在「系统设置 → 窗口管理 → 任务切换器」为主切换器选择「液态玻璃 · 大图预览」。原有 `zlx_vertical` 保留时，选回「竖排窗口列表」即可恢复。替代切换器与窗口高亮开关互相独立。
+从项目根目录构建并安装切换器及共享材质。在「系统设置 → 窗口管理 → 任务切换器」为主切换器选择「液态玻璃 · 大图预览」。原有 `liquid_vertical` 保留时，选回「竖排窗口列表」即可恢复。替代切换器与窗口高亮开关互相独立。
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -106,11 +106,11 @@ KDE 应用共用主屏（Plasma 屏幕 0）的选中色。副屏玻璃仍使用�
 启用时先安装并选用两个主题副本。在 `kdeglobals` 的 `[General]` 下关闭 `accentColorFromWallpaper`，把现有 `AccentColor` 的 RGB 三元组原样写入 `DesktopEnhancerAccent`，再加载新版顶栏。该键记录上次同步值。用户手动选择其他强调色、开启 KDE 自带取色或换用其他配色时会停止同步。删除该键可关闭联动，保留当前颜色。
 
 ```sh
-qdbus6 org.kde.plasmashell /DesktopEnhancer/Wallpaper org.freedesktop.DBus.Properties.Get com.zlx.Desktop.Wallpaper Colors
-qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.supportInformation zlx_optics | grep wallpaperAccents
+qdbus6 org.kde.plasmashell /DesktopEnhancer/Wallpaper org.freedesktop.DBus.Properties.Get org.desktopenhancer.Desktop.Wallpaper Colors
+qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.supportInformation enhancer_optics | grep wallpaperAccents
 ```
 
-[PopupGlass.qml](plasma/plasmoids/com.zlx.windowtitle/contents/ui/PopupGlass.qml) 在日历、系统托盘、歌词弹窗和任务缩略图打开时替换背景，沿用 Plasma 的遮罩、模糊和点击区域。本机在 Layan-Island 主题的默认、`solid` 和 `translucent` 资源中停用了 `dialogs/background` 和 `widgets/tooltip` 的外侧投影。顶栏弹窗贴边时只隐藏 Plasma 在面板接缝处绘制的分隔线，保留内容分栏和布局间距。消息列表直接绘制玻璃底色和内侧反光。日历高光跟随当前页的今天、选择和键盘焦点。[DashboardGlass.qml](plasma/plasmoids/com.zlx.windowtitle/contents/ui/DashboardGlass.qml) 让常用应用、应用列表和分类共用全屏模糊背景，仅为搜索框绘制独立玻璃底色。自适应玻璃启用时，本屏主色高光跟随原生选中项移动。关闭后释放玻璃，未识别到对应组件时保留原生背景。Union 的菜单、弹窗、对话框和提示框由单独的 CSS 关闭外侧投影，菜单在中性深色底上混入 14% 系统选中色，行高 32 像素，选中行与文件列表同色。
+[PopupGlass.qml](plasma/plasmoids/org.desktopenhancer.windowtitle/contents/ui/PopupGlass.qml) 在日历、系统托盘、歌词弹窗和任务缩略图打开时替换背景，沿用 Plasma 的遮罩、模糊和点击区域。本机在 Layan-Island 主题的默认、`solid` 和 `translucent` 资源中停用了 `dialogs/background` 和 `widgets/tooltip` 的外侧投影。顶栏弹窗贴边时只隐藏 Plasma 在面板接缝处绘制的分隔线，保留内容分栏和布局间距。消息列表直接绘制玻璃底色和内侧反光。日历高光跟随当前页的今天、选择和键盘焦点。[DashboardGlass.qml](plasma/plasmoids/org.desktopenhancer.windowtitle/contents/ui/DashboardGlass.qml) 让常用应用、应用列表和分类共用全屏模糊背景，仅为搜索框绘制独立玻璃底色。自适应玻璃启用时，本屏主色高光跟随原生选中项移动。关闭后释放玻璃，未识别到对应组件时保留原生背景。Union 的菜单、弹窗、对话框和提示框由单独的 CSS 关闭外侧投影，菜单在中性深色底上混入 14% 系统选中色，行高 32 像素，选中行与文件列表同色。
 
 同一窗口只更新标题或图标时，顶栏直接读取当前行。焦点、布局或屏幕变化时重新选窗。同一轮通知按桌面标识和应用名复用图标匹配结果，点击仍按最新窗口列表定位。
 
@@ -140,25 +140,31 @@ qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.supportInformation zlx_optics 
 
 切换任务时，选中底色沿移动方向拉伸，最大宽度为目标宽度的 1.34 倍。快速折返时从当前轮廓继续，大跨度切换则在目标位置展开。按压反馈复用 Plasma 的点击处理器，系统关闭动画时直接就位。
 
-可选的 [KWin 折射特效](glass/optics/Optics.cpp) 采样玻璃下方经过系统模糊的实际画面，包含壁纸和被遮挡的窗口。[边缘着色器](glass/optics/lens.frag) 在顶栏、输入法候选窗和其他弹窗边缘分别使用 5、6.5 和 8 个逻辑像素的折射带，向内位移最多为带宽的 40%。实时背景和顶栏的[壁纸回退](glass/liquid.frag)都使用取样原色，不向左边和上边叠加白光。热切换后可用下方的特效信息命令检查 `shaderRoot` 是否为 `:/zlx-optics/edge-flow/`。本机在 `kwinrc` 的 `[Effect-blur]` 中使用 `BlurStrength=6`、`NoiseStrength=0` 和 `Saturation=100`。最后一项让所有请求 KWin 模糊的窗口保留底图原有的饱和度。
+可选的 [KWin 折射特效](glass/optics/Optics.cpp) 采样玻璃下方经过系统模糊的实际画面，包含壁纸和被遮挡的窗口。[边缘着色器](glass/optics/lens.frag) 在顶栏、输入法候选窗和其他弹窗边缘分别使用 5、6.5 和 8 个逻辑像素的折射带，通常向内位移最多为带宽的 40%。[顶栏遮罩](plasma/src/window/mod.rs) 按像素中心计算圆角，向内收 0.45 个逻辑像素。合成器在圆角处向内取样约 3 个逻辑像素，沿外缘用一个设备像素过渡，避免整数遮罩露出阶梯。实时背景和顶栏的[壁纸回退](glass/liquid.frag)都使用取样原色，不向左边和上边叠加白光。热切换后可用下方的特效信息命令检查 `shaderRoot` 是否为 `:/enhancer-optics/soft-caps/`。本机在 `kwinrc` 的 `[Effect-blur]` 中使用 `BlurStrength=6`、`NoiseStrength=0` 和 `Saturation=100`。最后一项让所有请求 KWin 模糊的窗口保留底图原有的饱和度。
 
-[前景着色器](glass/optics/ink.frag) 复用同一份底图，按局部明暗调整浅色文字和单色符号。每次绘制按合成目标的参考白换算亮度阈值，避免 HDR 屏幕上的浅色区域保留白字。顶栏按玻璃分段，在每段本帧有效区域的中线上均匀取五点，使用平均背景色决定整段字色。局部更新会补齐相交段的重绘范围，空闲时没有额外刷新。托盘等弹窗还会从文字周围估算半透明高亮的底色，只对笔画反色，实色选中块沿用原配色。浅底上的文字转为炭灰后，着色器按笔画覆盖率轻微加深半透明边缘，不向字形外扩展。深底白字和系统字体设置保持不变。顶栏在自适应生效时撤下文字底影。标题和任务的图标、托盘应用图标、消息列表图标列、切换器图标和窗口画面通过布局区域排除。同步更新 `libwindowtitle.so`、顶栏 QML 和 KWin 特效。顶栏按屏幕发送图标位置，布局变化后合并更新。相邻托盘应用合并为一个保护区，每屏最多处理 32 个区域，系统符号继续跟随背景明暗。Fcitx 独立候选窗通过[流光主题](extras/ime/README.md)接入同一特效。
+[前景着色器](glass/optics/ink.frag) 复用同一份底图，按局部明暗调整浅色文字和单色符号。每次绘制按合成目标的参考白换算亮度阈值，避免 HDR 屏幕上的浅色区域保留白字。顶栏按玻璃分段，在每段本帧有效区域的中线上均匀取五点，使用平均背景色决定整段字色。局部更新会补齐相交段的重绘范围，空闲时没有额外刷新。[文字布局](glass/TextAreas.h) 让日历标题、日期、列表标签和单色符号分别按本区域中线三点的平均底色选择字色。Plasma 和桌面增强设置只在布局变化时向 KWin 定向提交可见矩形，不传文字内容。Alt+Tab 直接读取本进程的 Qt 布局。每窗最多 160 个区域，超出范围或缺少布局时沿用局部判断。通过 `textAreaCount` 查看合成器缓存的区域总数。高亮上的文字保留实色选中项配色，深色笔画沿用原始抗锯齿覆盖率，不再额外加粗。同步安装 `libwindowtitle.so`、`desktop-enhancer-settings` 和 KWin 特效。
+
+顶栏在自适应生效时撤下文字底影。深色字从同一行的弧面留白中分离出原始笔画覆盖率，避免浅色字边叠在渐变底色上。标题和任务的图标、托盘应用图标、消息列表图标列、切换器图标和窗口画面通过布局区域排除。顶栏按屏幕发送图标位置，布局变化后合并更新。相邻托盘应用合并为一个保护区，每屏最多处理 32 个区域，系统符号继续跟随背景明暗。Fcitx 独立候选窗通过[流光主题](extras/ime/README.md)接入同一特效。
 
 原生文字开启横向 RGB 或 BGR 抗锯齿时，着色器在自动换色前识别子像素边缘，用中间通道还原笔画覆盖率。启动台按 `DashboardGlass.qml` 的黑色蒙层（`#91`）和 Plasma 的透明度（`0.737`）判断，搜索框和顶栏还会核对同一行相邻像素。Fcitx 通过流光主题的行首留白区分选中底色和笔画。处理只作用于玻璃表面，保留系统字体设置。调整蒙层或主题后，用相同字号对照灰度和 RGB 模式，检查明暗背景上的字边、应用图标和候选框选中条。
 
 取样留在 GPU，按已有重绘区域更新，空闲时不请求新帧。顶栏和弹窗在宽、高各减半的底图上采样，全屏启动器仅在宽、高各为八分之一的底图上判断明暗。仅处理采用 sRGB 或 Gamma 2.2 传递函数的合成目标。跨屏、超出尺寸限制或重绘区域过于复杂时跳过处理。`scratchBytes` 只统计两块 RGBA8 背景纹理的字节数，不含 KWin 的离屏前景和驱动缓存。
 
-验证时先让顶栏标题和时钟横跨明暗渐变，确认每段内部没有黑白混排。再让托盘弹窗同时覆盖浅色和深色窗口区域，直接观察标题、列表和鼠标悬停项。浅底应显示深字，深底应保留浅字。让托盘应用退出、重开或换位，确认应用图标保持原色，系统符号仍随背景变化。可用 `trayRegionCount` 核对各屏合并后的保护区总数。另检查启动台、Alt+Tab 和输入法选中行。HDR 屏幕应以直接观察为准，截图可能使用不同的参考白。
+验证时先让顶栏标题和时钟横跨明暗渐变，确认每段内部没有黑白混排。再让托盘弹窗同时覆盖浅色和深色窗口区域，直接观察标题、列表和鼠标悬停项。浅底应显示深字，深底应保留浅字。让托盘应用退出、重开或换位，确认应用图标保持原色，系统符号仍随背景变化。可用 `trayRegionCount` 核对各屏合并后的保护区总数。在浅色和深色背景上分别悬停单窗口和多窗口任务，确认标题及关闭按钮随背景变色，缩略图中的白色页面、浅灰区和彩色内容保持原色。另检查启动台、Alt+Tab 和输入法选中行。HDR 屏幕应以直接观察为准，截图可能使用不同的参考白。
 
-首次成功绘制后，特效持有会话总线名称 `com.zlx.Desktop.Optics`。共享材质撤去固定底色。玻璃效果独立于四项动画的节能设置。切换供电方式或电源服务不可用时，保留折射、自适应字色和顶栏悬停柔光。锁屏、全屏特效以及缺少原生模糊时跳过折射。卸载特效时释放该名称和采样纹理，回退到中性遮光与浅字。没有此特效时，顶栏仍可用 [liquid.frag](glass/liquid.frag) 折射本地 JPEG 壁纸顶端的 48 个逻辑像素。消息和切换器沿用系统模糊。安装时同步更新共享材质目录及其 `state` 子目录、面板组件和 `libdesktop_plasma_runtime.so`。
+首次成功绘制后，特效持有会话总线名称 `org.desktopenhancer.Desktop.Optics`。共享材质撤去固定底色。玻璃效果独立于四项动画的节能设置。切换供电方式或电源服务不可用时，保留折射、自适应字色和顶栏悬停柔光。锁屏、全屏特效以及缺少原生模糊时跳过折射。卸载特效时释放该名称和采样纹理，回退到中性遮光与浅字。没有此特效时，顶栏仍可用 [liquid.frag](glass/liquid.frag) 折射本地 JPEG 壁纸顶端的 48 个逻辑像素。消息和切换器沿用系统模糊。安装时同步更新共享材质目录及其 `state` 子目录、面板组件和 `libdesktop_plasma_runtime.so`。
 
-按本机 KWin 开发库版本用 `-DDESKTOP_BUILD_OPTICS=ON` 配置 CMake。单独构建 `zlx_optics` 和 `opticsloader` 两个目标，用 `--component optics` 安装到用户前缀。加载器位于 `share/kwin/scripts/zlx-optics`。启用时将 `kwinrc` 的 `[Plugins]` 下 `zlx-opticsEnabled` 和 `zlx_opticsEnabled` 设为 `true`。前者允许用户脚本注册插件目录，后者启用折射。KWin 升级后需核对 ABI 并重新构建。可通过 `qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.supportInformation zlx_optics` 核对着色器和绘制计数。输入法动效启用后，`imeEngine` 应为 `rust`，首次绘制后 `shaderReady` 应为 `true`。
+按本机 KWin 开发库版本用 `-DDESKTOP_BUILD_OPTICS=ON` 配置 CMake。单独构建 `enhancer_optics` 和 `opticsloader` 两个目标，用 `--component optics` 安装到用户前缀。加载器位于 `share/kwin/scripts/enhancer-optics`。启用时将 `kwinrc` 的 `[Plugins]` 下 `enhancer-opticsEnabled` 和 `enhancer_opticsEnabled` 设为 `true`。前者允许用户脚本注册插件目录，后者启用折射。KWin 升级后需核对 ABI 并重新构建。可通过 `qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.supportInformation enhancer_optics` 核对着色器和绘制计数。输入法动效启用后，`imeEngine` 应为 `rust`，首次绘制后 `shaderReady` 应为 `true`。
 
 ### 窗口叠页与分屏交点
 
-最大化窗口保留平直的上沿，顶栏各段之间露出壁纸。[玻璃特效](glass/optics/WindowEdges.cpp) 在底部 4 到 8 个逻辑像素的留白中，最多显示后面两扇最大化窗口的页边，分别取色自应用图标。默认 6 像素留白里，近页占 3 像素，远页占 2 像素，最后 1 像素保留壁纸。换窗过渡默认 150 毫秒。最小化的窗口不占层数，全屏时隐藏页边。
+最大化窗口的上沿在同屏顶栏各段之间平滑抬起。换窗和神灯动画期间，弧线逐帧读取同屏已合成的窗口上沿，浮窗和菜单仍可遮挡弧线。横向滑动虚拟桌面时，弧线只跟随两侧可见的最大化窗口，桌面间隙保持透明。消息岛展开时，弧线随空隙变窄而降低，空间不足时收平。该效果不改变窗口位置和点击区域。
 
-特效信息中的 `pageCount` 是各屏页边层数之和，`pageDrawCount` 记录页边绘制次数。底部仅按受损区间补画，换窗时仍覆盖完整页边。对同一段时间内的 `pagePixels` 和 `pageFullPixels` 分别取增量，可比较实际提交的逻辑面积和整条重画的面积。它们不代表 GPU 耗时。启用上述构建选项后，可构建 `tst_windowedges` 目标并在构建目录运行 `ctest -R '^window_edges$' --output-on-failure`，检查托盘接缝、局部重绘和连续换窗。
+[玻璃特效](glass/optics/WindowEdges.cpp) 在底部 4 到 8 个逻辑像素的留白中，最多显示后面两扇最大化窗口的页边，分别取色自应用图标。默认 6 像素留白里，近页占 3 像素，远页占 2 像素，最后 1 像素保留壁纸。换窗过渡默认 150 毫秒。最小化的窗口不占层数，全屏时隐藏页边。
+
+页边按屏幕独立绘制，不要求前台窗口同步重绘。遇到上层窗口时先画页边，让浮窗正常遮挡。没有上层窗口时在屏幕合成结束前画完。
+
+特效信息中的 `headerDrawCount` 记录弧形上沿绘制次数，`pageCount` 是各屏页边层数之和，`pageDrawCount` 记录页边绘制次数，`independentPageDraws` 记录其中无需前台窗口参与的次数。底部仅按受损区间补画，换窗时仍覆盖完整页边。对同一段时间内的 `pagePixels` 和 `pageFullPixels` 分别取增量，可比较实际提交的逻辑面积和整条重画的面积。它们不代表 GPU 耗时。启用上述构建选项后，可构建 `tst_windowedges` 目标并在构建目录运行 `ctest -R '^window_edges$' --output-on-failure`，检查双屏上沿、消息岛避让、托盘接缝、局部重绘和连续换窗。
 
 相邻分屏沿共同边的内侧保留两像素柔光。焦点切换时，微光从原窗口收拢，在目标窗口展开。拖动浮窗靠近同屏邻窗时，仅相对的圆角随距离收拢，松手后恢复，不改变窗口的实际边界。
 
@@ -174,7 +180,7 @@ qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.supportInformation zlx_optics 
 
 切换虚拟桌面时，`desktopdots` 在对应屏幕下方显示一排圆点，每个桌面对应一个点。当前桌面的圆点稍大并显示为白色。连续切换时，提示会保留到最后一次切换后的 600 毫秒。总览中不重复展示。
 
-构建时添加 `-DDESKTOP_BUILD_OPTICS=ON`，一起安装顶栏、`zlx-optics` 加载器和 `zlx_optics`。在 `kwinrc` 的 `[Plugins]` 组启用这两个 KWin 模块以及 `desktopdots`。虚拟桌面提示只启用一套，使用圆点时关闭 `desktopchangeosd`。
+构建时添加 `-DDESKTOP_BUILD_OPTICS=ON`，一起安装顶栏、`enhancer-optics` 加载器和 `enhancer_optics`。在 `kwinrc` 的 `[Plugins]` 组启用这两个 KWin 模块以及 `desktopdots`。虚拟桌面提示只启用一套，使用圆点时关闭 `desktopchangeosd`。
 
 ## 从任务图标展开
 
@@ -223,7 +229,7 @@ KWin 的 `appflow` 和原生 `scale` 属于同一组窗口开关动画。本机�
 | plasma | 通知及窗口选择规则、QML 面板和共享 Qt 任务模型。两个标题与灵动岛共用一个数据源，各屏独立过滤。 |
 | kwin | 合并四个脚本的窗口事件。Rust 计算边距、遮挡、分隔线命中和跨桌面条件，KWin 接口操作窗口。[输入法动画](kwin/src/ime.rs) 通过同一静态库向折射特效提供猫耳、流光、眨眼和滚珠的逐帧参数。 |
 | gaps | Rust 计算每屏四边预留和重试间隔。C 适配 GTK Layer Shell、热插拔和唤醒。 |
-| power 与 kwin/src/power.rs | 监听 UPower 与焦点窗口，Rust 计算允许的动画集合。只响应状态变化。 |
+| power/DesktopPower.cpp 与 kwin/src/power.rs | 监听 UPower 与焦点窗口，Rust 计算允许的动画集合。只响应状态变化。 |
 | effects | 保留原生 KWin JavaScript 动画和 GLSL 着色器 |
 | settings | Qt Quick 设置窗口及 Rust 命令行后端 |
 
@@ -234,6 +240,39 @@ KWin 的 `appflow` 和原生 `scale` 属于同一组窗口开关动画。本机�
 systemctl --user is-active plasma-window-gaps.service plasma-plasmashell.service
 qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.isScriptLoaded desktop-enhancer
 ```
+
+## Legion 三档 CPU 策略
+
+[独立系统服务](power/src/main.rs) 适用于 Legion R9000P ARX8、`amd-pstate-epp` 和 `power-profiles-daemon`。Rust 工作区构建包含它，桌面插件安装不会启用它。构建需要系统的 libdbus-1 开发文件和 pkg-config。平台模式及调速器由原生服务控制，KWin 无需加载调频代码。
+
+| KDE 档位 | 固件模式 | 上限 | EPP |
+| --- | --- | --- | --- |
+| 省电 | low-power | 3.6 GHz | balance_power |
+| 平衡 | balanced 或 balanced-performance | 4.2 GHz | balance_performance |
+| 性能 | performance | 各策略的 cpuinfo_max_freq | performance |
+
+三档都允许 Boost，实际频率受负载、供电和温度限制。系统服务监听桌面档位、Fn+Q 产生的固件通知、UPower 供电切换、电源服务重新注册和唤醒。事件合并 80 毫秒后重新读取档位。桌面和固件不一致时暂停写入，未知固件档位不映射。按策略只写差异并回读，延迟覆盖时有限重试，空闲时阻塞等待。持续失败会写入系统日志，下一次事件重新检查。
+
+在仓库根目录首次安装，已有同名安装时保留原文件。安装前的 Boost、频率上限和 EPP 存在 `/var/lib/legion-power-profiles/before`，启用失败时尝试按快照回退。
+
+```bash
+cargo test --locked -p legion-power-profiles
+cargo build --release --locked -p legion-power-profiles --target-dir target
+bin=target/release/legion-power-profiles
+unit=power/legion-power-profiles.service
+sudo bash power/install.sh install "$bin" "$unit" "$(sha256sum "$bin" | cut -d' ' -f1)" "$(sha256sum "$unit" | cut -d' ' -f1)"
+```
+
+切档后用以下命令检查档位、全部在线策略及最近一次处理结果。只读检查遇到差异返回非零状态。
+
+```bash
+powerprofilesctl get
+cat /sys/firmware/acpi/platform_profile
+/usr/local/sbin/legion-power-profiles --check
+journalctl -b -u legion-power-profiles.service -n 10 --no-pager
+```
+
+在仓库根目录运行 `sudo bash power/install.sh remove` 会停用服务、解除自定义频率上限并重启 power-profiles-daemon，让原生服务恢复当前档位的策略。卸载会删除安装快照，之前手动设置的限频不会保留。
 
 ## 截图贴图、输入法与菜单样式
 

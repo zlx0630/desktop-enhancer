@@ -7,7 +7,7 @@ DBus.Properties {
     busType: DBus.BusType.Session
     service: "org.kde.plasmashell"
     path: "/DesktopEnhancer/Wallpaper"
-    iface: "com.zlx.Desktop.Wallpaper"
+    iface: "org.desktopenhancer.Desktop.Wallpaper"
 
     readonly property var colors: JSON.parse(properties["Colors"] || "{}")
     function accent(output: string): color {

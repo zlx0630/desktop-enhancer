@@ -31,10 +31,10 @@
 #include <cmath>
 
 namespace {
-const QString providerName = QStringLiteral("zlx-panel-backdrop");
+const QString providerName = QStringLiteral("enhancer-panel-backdrop");
 const QString properties = QStringLiteral("org.freedesktop.DBus.Properties");
 const QString palettePath = QStringLiteral("/DesktopEnhancer/Wallpaper");
-const QString paletteInterface = QStringLiteral("com.zlx.Desktop.Wallpaper");
+const QString paletteInterface = QStringLiteral("org.desktopenhancer.Desktop.Wallpaper");
 
 struct Wallpaper {
     QString path;
@@ -223,7 +223,7 @@ void syncKdeAccent(const QColor &accent) {
 // 所有顶栏共用一个只读端点。D-Bus 只传屏幕名及颜色，不传壁纸路径或图像。
 class WallpaperColors final : public QObject {
     Q_OBJECT
-    Q_CLASSINFO("D-Bus Interface", "com.zlx.Desktop.Wallpaper")
+    Q_CLASSINFO("D-Bus Interface", "org.desktopenhancer.Desktop.Wallpaper")
     Q_PROPERTY(QString Colors READ colors)
 public:
     WallpaperColors() {
@@ -442,7 +442,7 @@ public:
     Q_INVOKABLE void publishIcons(const QVector4D &areas) {
         if (!window || !window->screen()) return;
         auto message = QDBusMessage::createTargetedSignal(QStringLiteral("org.kde.KWin"),
-            QStringLiteral("/DesktopEnhancer"), QStringLiteral("com.zlx.Desktop.Optics"), QStringLiteral("PanelIcons"));
+            QStringLiteral("/DesktopEnhancer"), QStringLiteral("org.desktopenhancer.Desktop.Optics"), QStringLiteral("PanelIcons"));
         message << window->screen()->name() << qRound(areas.x()) << qRound(areas.y())
                 << qRound(areas.z()) << qRound(areas.w());
         QDBusConnection::sessionBus().send(message);
@@ -455,7 +455,7 @@ public:
     Q_INVOKABLE void publishTrayIcons(const QList<int> &boxes) {
         if (!window || !window->screen()) return;
         auto message = QDBusMessage::createTargetedSignal(QStringLiteral("org.kde.KWin"),
-            QStringLiteral("/DesktopEnhancer"), QStringLiteral("com.zlx.Desktop.Optics"), QStringLiteral("TrayIcons"));
+            QStringLiteral("/DesktopEnhancer"), QStringLiteral("org.desktopenhancer.Desktop.Optics"), QStringLiteral("TrayIcons"));
         message << window->screen()->name() << QVariant::fromValue(boxes);
         QDBusConnection::sessionBus().send(message);
     }
@@ -472,7 +472,7 @@ public:
         auto *surface = popup && popup->isVisible() ? KWayland::Client::Surface::fromWindow(popup) : nullptr;
         // 2. 与应用图标保护区一样仅发给本次会话的 KWin，不广播窗口内容。
         auto message = QDBusMessage::createTargetedSignal(QStringLiteral("org.kde.KWin"),
-            QStringLiteral("/DesktopEnhancer"), QStringLiteral("com.zlx.Desktop.Optics"), QStringLiteral("TrayLink"));
+            QStringLiteral("/DesktopEnhancer"), QStringLiteral("org.desktopenhancer.Desktop.Optics"), QStringLiteral("TrayLink"));
         message << window->screen()->name() << (surface ? surface->id() : 0u) << center << duration;
         QDBusConnection::sessionBus().send(message);
     }

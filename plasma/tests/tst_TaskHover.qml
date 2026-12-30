@@ -1,7 +1,7 @@
 import QtQuick
 import QtTest
 import org.kde.kirigami as Kirigami
-import "../plasmoids/com.zlx.windowtitle/contents/ui" as Panel
+import "../plasmoids/org.desktopenhancer.windowtitle/contents/ui" as Panel
 
 Item {
     id: panel

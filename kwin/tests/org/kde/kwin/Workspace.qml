@@ -3,6 +3,7 @@ import QtQuick
 QtObject {
     property point cursorPos: Qt.point(0,0)
     property var stackingOrder: []
+    property var desktops: []
     property var activeWindow: null
     property var screens: [1,2]
     property int raised: 0

@@ -1,7 +1,7 @@
 {
     "KPackageStructure": "KWin/WindowSwitcher",
     "KPlugin": {
-        "Id": "zlx_stable_preview",
+        "Id": "enhancer_liquid_preview",
         "Name": "Liquid Glass Wide Preview",
         "Name[zh_CN]": "液态玻璃 · 大图预览",
         "Description": "A fluid selection and a live preview of the selected window",

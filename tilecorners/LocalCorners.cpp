@@ -15,7 +15,7 @@
 class LocalCorners : public QObject {
     Q_OBJECT
     const QString path = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
-        + QStringLiteral("/kwin/scripts/zlx-tilecorners/contents/plugins");
+        + QStringLiteral("/kwin/scripts/enhancer-tilecorners/contents/plugins");
     const QString original = QStringLiteral("kwin4_effect_shapecorners");
     const QString local = QStringLiteral("kwin4_effect_tilecorners");
     const QString iface = QStringLiteral("org.kde.kwin.Effects");

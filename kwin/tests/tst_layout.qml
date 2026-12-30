@@ -12,6 +12,9 @@ TestCase {
             property bool keepBelow: false
             property size minSize: Qt.size(150,100)
             property bool normalWindow: true
+            property string resourceClass: ""
+            property string captionNormal: ""
+            property bool skipTaskbar: false
             property bool deleted: false
             property bool minimized: false
             property bool onAllDesktops: false
@@ -29,10 +32,56 @@ TestCase {
     }
     function cleanup() {
         Workspace.stackingOrder = []
+        Workspace.desktops = []
         Workspace.activeWindow = null
         Workspace.raised = 0
         Workspace.cursorPos = Qt.point(0,0)
         wait(2)
+    }
+
+    function test_project_desktops() {
+        // 1. 加载脚本时记录现有项目，窗口被强退时无需收到项目保存事件。
+        const first = {id: "first"}
+        const second = {id: "second"}
+        Workspace.desktops = [second, first]
+        const idea = createTemporaryObject(fakeWindow, this, {
+            resourceClass: "jetbrains-idea", captionNormal: "后台 – Demo.java", desktops: [second]
+        })
+        Workspace.stackingOrder = [idea]
+        const component = Qt.createComponent("../package/contents/ui/main.qml")
+        compare(component.status, Component.Ready, component.errorString())
+        const script = createTemporaryObject(component, this)
+        compare(idea.desktops, [second])
+        idea.closed()
+        Workspace.stackingOrder = []
+
+        // 2. 延迟出现的项目标题也能匹配，占位标题期桌面变动不取消恢复，换文件和手动移动后以新桌面为准。
+        const reopened = createTemporaryObject(fakeWindow, this, {
+            resourceClass: "jetbrains-idea", captionNormal: "IntelliJ IDEA", desktops: [first]
+        })
+        Workspace.stackingOrder = [reopened]
+        Workspace.windowAdded(reopened)
+        compare(reopened.desktops, [first])
+        reopened.desktops = [first]
+        reopened.captionNormal = "后台 – Main.java"
+        compare(reopened.desktops, [second])
+        reopened.desktops = [first]
+        reopened.captionNormal = "后台 – Next.java"
+        compare(reopened.desktops, [first])
+        reopened.closed()
+        Workspace.stackingOrder = []
+
+        // 3. 再次重开时按最近一次移动恢复，不同产品和浏览器的相同标题互不影响。
+        for (const app of ["jetbrains-pycharm", "google-chrome", "jetbrains-idea"]) {
+            const win = createTemporaryObject(fakeWindow, this, {
+                resourceClass: app, captionNormal: "后台", desktops: [second]
+            })
+            Workspace.stackingOrder = [win]
+            Workspace.windowAdded(win)
+            compare(win.desktops, app === "jetbrains-idea" ? [first] : [second])
+            win.closed()
+            Workspace.stackingOrder = []
+        }
     }
 
     function test_transfer() {

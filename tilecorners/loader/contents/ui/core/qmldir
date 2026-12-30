@@ -1,2 +1,2 @@
-module com.zlx.tilecorners
+module org.desktopenhancer.tilecorners
 plugin localcorners

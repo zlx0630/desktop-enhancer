@@ -2,7 +2,7 @@
 
 ## 流光 · 竖排
 
-将 [zlx-glass](zlx-glass) 复制到 `~/.local/share/fcitx5/themes/`，将 `~/.config/fcitx5/conf/classicui.conf` 的 `Theme` 和 `DarkTheme` 都设为 `zlx-glass`。候选字和菜单设为 `Font="HarmonyOS Sans SC Medium, 12"` 和 `MenuFont="HarmonyOS Sans SC Medium, 12"`，托盘设为 `TrayFont="HarmonyOS Sans SC Medium, 11"`。此处使用已安装的鸿蒙黑体简体中文版，逗号前的完整名称用于匹配 Medium 字形。保留原有的竖排和快捷键配置。修改后只需重载 ClassicUI。
+将 [liquid-glass](liquid-glass) 复制到 `~/.local/share/fcitx5/themes/`，将 `~/.config/fcitx5/conf/classicui.conf` 的 `Theme` 和 `DarkTheme` 都设为 `liquid-glass`。候选字和菜单设为 `Font="HarmonyOS Sans SC Medium, 12"` 和 `MenuFont="HarmonyOS Sans SC Medium, 12"`，托盘设为 `TrayFont="HarmonyOS Sans SC Medium, 11"`。此处使用已安装的鸿蒙黑体简体中文版，逗号前的完整名称用于匹配 Medium 字形。保留原有的竖排和快捷键配置。修改后只需重载 ClassicUI。
 
 ```sh
 qdbus6 org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1.ReloadAddonConfig classicui
@@ -24,14 +24,14 @@ qdbus6 org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1.ReloadAddonConfi
 
 [状态模块](status.cpp) 在雾凇生成紧凑提示时显示「中」「EN」或「A」，约 600 毫秒后退出。开启 Caps Lock 时优先显示 A，关闭后回到当前输入模式。保持 `ShowInputMethodInformation` 和 `CompactInputMethodInformation` 开启。密码框、敏感输入框、已有候选或预编辑时跳过。模块只向当前会话的 KWin 发送模式编号，开始输入和失焦时撤销提示。
 
-使用流光主题与新版 `zlx_optics` 时，[状态着色器](../../glass/optics/seal.frag) 在光标旁绘制 44×44 逻辑像素的圆角玻璃，按当前屏的壁纸取色，整枚提示共用一组背景采样。中文沿边扫过壁纸色，英文快速扫过白光，大写时细框合拢并点亮字母下方的指示灯。关闭动画仍保留状态文字、耳形和锁定标记。没有合成器支持、总线不可用或单行尺寸不匹配时保留 Fcitx 原生文字。
+使用流光主题与新版 `enhancer_optics` 时，[状态着色器](../../glass/optics/seal.frag) 在光标旁绘制 44×44 逻辑像素的圆角玻璃，按当前屏的壁纸取色，整枚提示共用一组背景采样。中文沿边扫过壁纸色，英文快速扫过白光，大写时细框合拢并点亮字母下方的指示灯。关闭动画仍保留状态文字、耳形和锁定标记。没有合成器支持、总线不可用或单行尺寸不匹配时保留 Fcitx 原生文字。
 
 ### 本机编译
 
 ```sh
 g++ -std=c++20 -shared -Wall -Wextra -fPIC -O2 -fvisibility=hidden status.cpp \
   -I"$(pkg-config --variable=includedir Fcitx5Core)/../Module" \
-  -o libzlxmodeseal.so $(pkg-config --cflags --libs Fcitx5Core) -Wl,-z,defs
+  -o libenhancermodeseal.so $(pkg-config --cflags --libs Fcitx5Core) -Wl,-z,defs
 ```
 
 ### 安装状态提示模块
@@ -39,27 +39,27 @@ g++ -std=c++20 -shared -Wall -Wextra -fPIC -O2 -fvisibility=hidden status.cpp \
 从本目录运行以下命令。配置从模板生成，`Library` 使用安装后的绝对路径，末尾省略 `.so`。
 
 ```sh
-library_path="$HOME/.local/lib/fcitx5/libzlxmodeseal"
+library_path="$HOME/.local/lib/fcitx5/libenhancermodeseal"
 addon_dir="$HOME/.local/share/fcitx5/addon"
 install -d "$(dirname "$library_path")" "$addon_dir"
-install -m 755 libzlxmodeseal.so "${library_path}.so.new"
+install -m 755 libenhancermodeseal.so "${library_path}.so.new"
 mv -T "${library_path}.so.new" "${library_path}.so"
 awk -v path="$library_path" '$0 == "Library=@LIBRARY@" { $0 = "Library=" path } 1' \
-  zlxmodeseal.conf.in > "$addon_dir/zlxmodeseal.conf"
-if test -f "$addon_dir/zlxmodehint.conf"; then
-  mv -n "$addon_dir/zlxmodehint.conf" "$addon_dir/zlxmodehint.conf.bak"
+  enhancermodeseal.conf.in > "$addon_dir/enhancermodeseal.conf"
+if test -f "$addon_dir/enhancermodehint.conf"; then
+  mv -n "$addon_dir/enhancermodehint.conf" "$addon_dir/enhancermodehint.conf.bak"
 fi
 qdbus6 org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1.Refresh
-qdbus6 org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1.ReloadAddonConfig zlxmodeseal
+qdbus6 org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1.ReloadAddonConfig enhancermodeseal
 ```
 
-从旧版 `zlxmodehint` 升级或首次安装时，`Refresh` 可在当前进程加载新模块。覆盖已加载的同名二进制后需重新登录。通过 `qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.supportInformation zlx_optics` 检查 `shaderRoot` 为 `:/zlx-optics/edge-flow/`。在普通输入框切换中英文和大小写，`sealDrawCount` 应增加。快速切回中文并输入 `nihao`，应直接显示候选词。
+从旧版 `enhancermodehint` 升级或首次安装时，`Refresh` 可在当前进程加载新模块。覆盖已加载的同名二进制后需重新登录。通过 `qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.supportInformation enhancer_optics` 检查 `shaderRoot` 为 `:/enhancer-optics/edge-flow/`。在普通输入框切换中英文和大小写，`sealDrawCount` 应增加。快速切回中文并输入 `nihao`，应直接显示候选词。
 
-如需停用，移走 `zlxmodeseal.conf` 并再次执行上面的 `ReloadAddonConfig zlxmodeseal`。恢复旧模块时将备份放回 `zlxmodehint.conf` 后执行 `Refresh`。
+如需停用，移走 `enhancermodeseal.conf` 并再次执行上面的 `ReloadAddonConfig enhancermodeseal`。恢复旧模块时将备份放回 `enhancermodehint.conf` 后执行 `Refresh`。
 
 ## 青润 · 竖排
 
-Fcitx 5 ClassicUI 的独立主题，保留滚轮翻页和雾凇原有键位。候选字体使用 Resource Han Rounded CN 12。安装时将 `zlx-vertical` 目录复制到 `~/.local/share/fcitx5/themes/`，在 `classicui.conf` 中把 `Theme` 和 `DarkTheme` 设为 `zlx-vertical`，`Vertical Candidate List` 设为 `True`，`UseAccentColor` 设为 `False`。安装 Python Pillow 后可用 `python3 artwork.py` 重建底图和图标。
+Fcitx 5 ClassicUI 的独立主题，保留滚轮翻页和雾凇原有键位。候选字体使用 Resource Han Rounded CN 12。安装时将 `liquid-vertical` 目录复制到 `~/.local/share/fcitx5/themes/`，在 `classicui.conf` 中把 `Theme` 和 `DarkTheme` 设为 `liquid-vertical`，`Vertical Candidate List` 设为 `True`，`UseAccentColor` 设为 `False`。安装 Python Pillow 后可用 `python3 artwork.py` 重建底图和图标。
 
 还原主题可恢复备份中的 classicui.conf，并用以下命令重载。
 

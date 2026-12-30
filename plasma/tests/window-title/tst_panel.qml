@@ -1,7 +1,7 @@
 import QtQuick
 import QtTest
-import "../../plasmoids/com.zlx.windowtitle/contents/ui" as UI
-import "../../plasmoids/com.zlx.windowtitle/contents/ui/core" as Core
+import "../../plasmoids/org.desktopenhancer.windowtitle/contents/ui" as UI
+import "../../plasmoids/org.desktopenhancer.windowtitle/contents/ui/core" as Core
 
 Item {
     width: 500; height: 40

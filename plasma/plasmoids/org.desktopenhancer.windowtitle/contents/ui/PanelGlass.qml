@@ -155,7 +155,7 @@ Item {
     // 数值为左右留白。两套顶栏的时钟和任务列表按原配置分别取值。
     readonly property var margins: ({
         "org.kde.plasma.kickerdash": [4, 6],
-        "com.zlx.windowtitle": [8, 13],
+        "org.desktopenhancer.windowtitle": [8, 13],
         "org.kde.plasma.digitalclock": inset === 2 ? [14, 14] : [12, 12],
         "org.kde.plasma.icontasks": [inset === 2 ? 12 : 9, 8],
         "com.zlx.lxpanellyrics": [13, 10],
@@ -257,20 +257,20 @@ Item {
             readonly property int vertical: plugin === "org.kde.plasma.icontasks" ? 1 : glass.inset + 2
             readonly property string foreground: {
                 if (plugin === "org.kde.plasma.systemtray") return "#f4f6fa"
-                if (plugin === "com.zlx.windowtitle" || plugin === "org.kde.plasma.digitalclock"
+                if (plugin === "org.desktopenhancer.windowtitle" || plugin === "org.kde.plasma.digitalclock"
                         || plugin === "org.kde.plasma.kickerdash") return "#ffffff"
                 return ""
             }
             // 只为这些组件内实际绘制的文本和主题图标设色，保留彩色应用图标。
             property Instantiator ink: Instantiator {
-                active: cell.plugin !== "com.zlx.windowtitle" || glass.titleReady
+                active: cell.plugin !== "org.desktopenhancer.windowtitle" || glass.titleReady
                 model: cell.foreground ? glass.labels(cell.modelData) : []
                 delegate: QtObject {
                     id: inkItem
                     required property var modelData
                     // 只接管标题与时钟的字形，不覆盖标题的字号和时钟的自动适配。
                     readonly property Text panelText: modelData instanceof Text
-                        && (cell.plugin === "com.zlx.windowtitle" || cell.plugin === "org.kde.plasma.digitalclock")
+                        && (cell.plugin === "org.desktopenhancer.windowtitle" || cell.plugin === "org.kde.plasma.digitalclock")
                         ? modelData : null
                     property Binding family: Binding {
                         target: inkItem.panelText
@@ -478,7 +478,7 @@ Item {
         // 各段分别绑定原生几何。歌词隐藏时单元宽度为零，不生成占位胶囊
         readonly property rect launcher: box(cells["org.kde.plasma.kickerdash"] ?? null, 3)
         // 标题额外保留首尾图标和文字的内边距
-        readonly property rect titleBox: box(cells["com.zlx.windowtitle"] ?? null, 7)
+        readonly property rect titleBox: box(cells["org.desktopenhancer.windowtitle"] ?? null, 7)
         // 原时钟与任务图标各自占用一段
         readonly property rect clock: box(glass.clockItem, clockFace.inset)
         // 只读取本屏任务栏过滤后的模型，固定图标和启动中的应用也计入

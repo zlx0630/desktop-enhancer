@@ -1,5 +1,6 @@
+find_package(KWayland REQUIRED)
 add_executable(desktop-enhancer-settings qt/main.cpp)
-target_link_libraries(desktop-enhancer-settings PRIVATE Qt6::Gui Qt6::Qml Qt6::Quick KF6::WindowSystem)
+target_link_libraries(desktop-enhancer-settings PRIVATE Qt6::Gui Qt6::Qml Qt6::Quick Qt6::DBus Plasma::KWaylandClient KF6::WindowSystem)
 # 独立构建也能预览同一材质，正常安装优先读取和顶栏共用的玻璃目录。
 qt_add_resources(desktop-enhancer-settings ui PREFIX "/" BASE "${CMAKE_SOURCE_DIR}"
     FILES qt/Main.qml "${CMAKE_SOURCE_DIR}/glass/LiquidGlass.qml"

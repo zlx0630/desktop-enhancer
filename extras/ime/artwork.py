@@ -2,7 +2,7 @@
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter
 
-out = Path(__file__).with_name("zlx-vertical")
+out = Path(__file__).with_name("liquid-vertical")
 scale = 4
 
 

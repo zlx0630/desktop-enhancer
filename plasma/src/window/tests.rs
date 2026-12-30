@@ -146,3 +146,24 @@ fn glass_uses_only_visible_local_windows() {
     windows[0].skip = true;
     assert!(!select(&windows).expanded);
 }
+
+#[test]
+fn glass_mask_leaves_soft_edges_to_the_shader() {
+    // 两屏的时钟、任务栏、圆形入口和窄段都要保留外框，遮罩不能覆盖半透明圆弧。
+    for (w, h) in [(125, 30), (68, 30), (30, 30), (34, 34), (245, 34), (13, 34)] {
+        let r = f64::from(w.min(h)) / 2.0;
+        let rows = glass_insets(w, h, 17.0);
+        assert_eq!(rows.len(), h as usize);
+        assert_eq!(rows[h as usize / 2], 0);
+        for (y, &x) in rows.iter().enumerate() {
+            assert_eq!(x, rows[rows.len() - 1 - y]);
+            assert!(x >= 0 && 2 * x < w);
+            let dy = (r - (y.min(rows.len() - 1 - y) as f64 + 0.5)).max(0.0);
+            let dx = r - (f64::from(x) + 0.5);
+            assert!(dx.max(0.0).hypot(dy) <= r - 0.45 + 1e-9);
+            assert!(x == 0 || (dx + 1.0).hypot(dy) > r - 0.45);
+        }
+    }
+    assert!(glass_insets(0, 34, 17.0).is_empty());
+    assert!(glass_insets(34, 81, 17.0).is_empty());
+}

@@ -14,4 +14,4 @@ find_program(KWIN_QMLTEST qmltestrunner HINTS /usr/lib/qt6/bin REQUIRED)
 add_test(NAME kwin-layout COMMAND "${KWIN_QMLTEST}"
     -import "${CMAKE_CURRENT_BINARY_DIR}/tests" -input "${CMAKE_CURRENT_BINARY_DIR}/tests")
 set_tests_properties(kwin-layout PROPERTIES ENVIRONMENT
-    "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-config;DBUS_SESSION_BUS_ADDRESS=unix:path=${CMAKE_CURRENT_BINARY_DIR}/no-bus")
+    "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-config;XDG_STATE_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-state;DBUS_SESSION_BUS_ADDRESS=unix:path=${CMAKE_CURRENT_BINARY_DIR}/no-bus")

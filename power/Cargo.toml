@@ -1,0 +1,9 @@
+[package]
+name = "legion-power-profiles"
+version = "1.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+dbus = "0.9.12"
+libc = "0.2"

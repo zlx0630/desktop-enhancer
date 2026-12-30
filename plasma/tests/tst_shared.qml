@@ -1,7 +1,7 @@
 import QtQuick
 import QtTest
-import "../plasmoids/com.zlx.messageisland/contents/ui/core" as Notification
-import "../plasmoids/com.zlx.windowtitle/contents/ui/core" as Title
+import "../plasmoids/org.desktopenhancer.messageisland/contents/ui/core" as Notification
+import "../plasmoids/org.desktopenhancer.windowtitle/contents/ui/core" as Title
 
 TestCase {
     name: "SharedTasks"

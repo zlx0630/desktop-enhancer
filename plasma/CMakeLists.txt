@@ -24,11 +24,11 @@ function(panel_plugin target plugin source)
     install(TARGETS ${target} LIBRARY DESTINATION "${directory}")
 endfunction()
 
-panel_plugin(windowtitle com.zlx.windowtitle qt/TitlePlugin.cpp)
+panel_plugin(windowtitle org.desktopenhancer.windowtitle qt/TitlePlugin.cpp)
 target_sources(windowtitle PRIVATE qt/PanelBackdrop.cpp)
 target_link_libraries(windowtitle PRIVATE Qt6::Concurrent Qt6::Gui Qt6::DBus Qt6::Quick KF6::ConfigCore Plasma::KWaylandClient)
 add_dependencies(windowtitle liquid_glass)
-panel_plugin(islandcore com.zlx.messageisland qt/CorePlugin.cpp)
+panel_plugin(islandcore org.desktopenhancer.messageisland qt/CorePlugin.cpp)
 install(DIRECTORY plasmoids/ DESTINATION share/plasma/plasmoids)
 
 file(GLOB_RECURSE assets CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "plasmoids/*" "tests/*.qml")

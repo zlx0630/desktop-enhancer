@@ -17,6 +17,11 @@ uniform int trayCount;
 // 与面板圆角遮罩同序，弹窗和输入法的分段数为零。
 uniform vec4 sections[24];
 uniform int sectionCount;
+// 宿主可见文本的左、上、右、下边界，按上沿排序，与 GlassText::maxAreas 一致。
+uniform vec4 labels[160];
+uniform int labelCount;
+// 单个标签的最大逻辑高度，用于跳过完整位于当前像素上方的行。
+uniform float maxLabelHeight;
 uniform vec2 extent;
 uniform vec2 sampleScale;
 uniform float inputBase;
@@ -88,12 +93,11 @@ vec4 qtSubpixelInk(vec4 ink) {
         vec4 left = textureOffset(sampler, texcoord0, ivec2(-1, 0));
         vec4 right = textureOffset(sampler, texcoord0, ivec2(1, 0));
         vec4 other = abs(left.a - ink.a) > abs(right.a - ink.a) ? left : right;
-        // 普通弹窗要求相邻笔画也有子像素特征。深色蒙层会遮盖该特征，改为排除整片同色的图标和阴影。
-        if (slope < 0.45) {
-            vec2 tint = vec2(left.r - left.b, right.r - right.b);
-            vec2 fringe = (ink.r - ink.b) * (1.0 - vec2(left.a, right.a)) - tint * (1.0 - ink.a);
-            if (all(lessThan(abs(fringe), vec2(2.0 * tolerance)))) return ink;
-        } else if (sectionCount == 0) {
+        // 普通弹窗和顶栏都要先排除与周围底色比例一致的灰度抗锯齿边缘，避免抹掉彩色半透明底色。
+        vec2 tint = vec2(left.r - left.b, right.r - right.b);
+        vec2 fringe = (ink.r - ink.b) * (1.0 - vec2(left.a, right.a)) - tint * (1.0 - ink.a);
+        if (all(lessThan(abs(fringe), vec2(2.0 * tolerance)))) return ink;
+        if (slope >= 0.45 && sectionCount == 0) {
             vec3 excess = max(left.rgb - left.a, right.rgb - right.a);
             if (all(lessThanEqual(excess, vec3(tolerance)))) return ink;
         }
@@ -211,12 +215,77 @@ vec3 candidateBackdrop(float y) {
                    + textureLod(backdrop, uv + delta, 0.0).rgb);
 }
 
+/**
+ * 同一标题、日期或列表项共用中线三处底色。只对文字像素查找，图标沿用原有保护区。
+ * @param pixel 未缩放的玻璃局部坐标
+ * @return 命中的文字框，未命中时返回空矩形
+ */
+vec4 textArea(vec2 pixel) {
+    // 启动台可能同时有上百个标签，按上沿二分定位到首个可能相交的标签。
+    int start = 0;
+    int end = labelCount;
+    while (start < end) {
+        int mid = (start + end) / 2;
+        if (labels[mid].y + maxLabelHeight <= pixel.y) start = mid + 1;
+        else end = mid;
+    }
+    for (int i = start; i < labelCount; ++i) {
+        vec4 box = labels[i];
+        if (box.y > pixel.y) break;
+        if (pixel.y < box.w && pixel.x >= box.x && pixel.x < box.z) return box;
+    }
+    return vec4(0.0);
+}
+
+/**
+ * 还原标签下方的半透明高亮，整段使用同一个底色和判断结果。
+ * @param box 文字框，已包含抗锯齿余量
+ * @return 标签两侧中段的预乘底色，避开相邻行和圆角边界
+ */
+vec4 labelTint(vec4 box) {
+    vec4 bounds = (box - windowBox.xyxy) / windowBox.zwzw;
+    bounds.yw = 1.0 - bounds.yw;
+    bounds.yw = mix(bounds.yw, bounds.wy, 0.36);
+    vec4 left = min(textureLod(sampler, bounds.xy, 0.0), textureLod(sampler, bounds.xw, 0.0));
+    vec4 right = min(textureLod(sampler, bounds.zy, 0.0), textureLod(sampler, bounds.zw, 0.0));
+    return min(left, right);
+}
+
+/**
+ * 从顶栏同一高度的留白还原原始笔画。弧面纵向渐变会使最淡的白色字边和底色混在一起。
+ * @param pixel 玻璃局部坐标
+ * @param ink 弧面与前景叠加后的预乘颜色
+ * @return 匹配浅字时返回背景预乘颜色和笔画覆盖率，负覆盖率表示沿用一般图标规则
+ */
+vec4 panelStroke(vec2 pixel, vec4 ink) {
+    // 1. 两侧各向内留六个逻辑像素，避开圆角和紧邻胶囊的内容。
+    for (int i = 0; i < sectionCount; ++i) {
+        vec4 section = sections[i];
+        if (pixel.x >= section.x) continue;
+        if (section.z - section.y < 18.0) break;
+        vec2 x = (section.yz + vec2(6.0, -6.0) - windowBox.x) / windowBox.z;
+        vec4 left = textureLod(sampler, vec2(x.x, texcoord0.y), 0.0);
+        vec4 right = textureLod(sampler, vec2(x.y, texcoord0.y), 0.0);
+        vec4 base = left.a < right.a ? left : right;
+        // 2. 只有能由同一层浅字解释的像素才分离。应用图标和带颜色的标记保持原来的处理。
+        if (base.a < 0.01 || base.a >= 0.96 || ink.a < base.a) break;
+        float stroke = (ink.a - base.a) / (1.0 - base.a);
+        vec3 residual = ink.rgb - base.rgb * (1.0 - stroke);
+        float tolerance = 2.0 / 255.0;
+        if (all(lessThanEqual(abs(residual - stroke), vec3(tolerance + 0.085 * stroke))))
+            return vec4(base.rgb, stroke);
+        break;
+    }
+    return vec4(-1.0);
+}
+
 vec4 adapt(vec4 ink, vec2 pixel) {
     // 1. 只处理玻璃内部的字形和单色符号，窗口缩略图保持原始画面。
     // 普通字形最淡的边缘也要同步换色。候选窗单独沿用主题的透明度阈值。
     float alphaCutoff = inputBase > 0.0 ? 0.075 : 0.0;
     if (ink.a <= alphaCutoff || any(lessThan(pixel, vec2(0.0))) || any(greaterThanEqual(pixel, extent))) return ink;
-    // Plasma 复用提示窗。两侧留白都带主题底色时保留原字色，透明任务预览仍按背后画面调光。
+    // Plasma 复用提示窗。普通提示保留主题字色，透明任务预览只调整标题和控件。
+    vec4 label = vec4(0.0);
     if (plasmaTooltip) {
         float inset = min(6.0, extent.x * 0.25);
         float y = 1.0 - (extent.y * 0.5 - windowBox.y) / windowBox.w;
@@ -224,6 +293,9 @@ vec4 adapt(vec4 ink, vec2 pixel) {
         float left = textureLod(sampler, vec2(x.x, y), 0.0).a;
         float right = textureLod(sampler, vec2(x.y, y), 0.0).a;
         if (min(left, right) >= 0.6) return ink;
+        // 缩略图可能含有整片白色。只放行宿主确认的文字和图标，首帧布局未到时保留原图。
+        label = textArea(pixel);
+        if (label.z == 0.0) return ink;
     }
     if ((pixel.x >= icons.x && pixel.x < icons.y) || (pixel.x >= icons.z && pixel.x < icons.w)) return ink;
     for (int i = 0; i < trayCount; ++i) {
@@ -241,7 +313,10 @@ vec4 adapt(vec4 ink, vec2 pixel) {
     bool candidateText = inputBase > 0.0 && (pixel.x < extent.x - 50.0 || pixel.y < extent.y - 32.0);
     // 2. 在字色判断前还原子像素边缘。启动台不透明的应用图标和候选窗翻页按钮沿用原路径。
     if (inputBase == 0.0) {
-        if (launcher && ink.a >= 0.97) return ink;
+        if (launcher && ink.a >= 0.97) {
+            label = textArea(pixel);
+            if (label.z == 0.0) return ink;
+        }
         ink = qtSubpixelInk(ink);
     } else {
         bool edge = pixel.x >= 16.0 && abs(ink.r - ink.g) + abs(ink.g - ink.b) > 1.5 / 255.0;
@@ -271,12 +346,26 @@ vec4 adapt(vec4 ink, vec2 pixel) {
     float coverage = candidateText ? smoothstep(0.0, 0.04, floorValue) : smoothstep(0.18, 0.48, floorValue);
     if (inputBase == 0.0) coverage = max(coverage, smoothstep(0.81, 0.94, floorValue / ink.a));
     coverage *= 1.0 - smoothstep(0.23, 0.46, chroma);
-    if (coverage <= 0.0) return ink;
+    // 先还原顶栏最细的一层字边，再判断是否跳过。透明度保持原值，避免重复混入弧面。
+    vec4 panel = vec4(-1.0);
+    if (sectionCount > 0 && ink.a < 1.0) panel = panelStroke(pixel, ink);
+    if (panel.a == 0.0 || (panel.a < 0.0 && coverage <= 0.0)) return ink;
 
     // 4. 托盘高亮和文字已合在同一层。取笔画四周的最低覆盖率，区分透明留白、半透明底色和实色选中块。
     vec3 under = vec3(0.0);
     if (candidateText) under = candidateBackdrop(pixel.y);
-    else if (sectionCount == 0) under = texture(backdrop, uv).rgb;
+    else if (sectionCount == 0) {
+        if (label.z == 0.0) label = textArea(pixel);
+        if (label.z > label.x) {
+            vec2 center = (label.xy + label.zw) * 0.5 * sampleScale;
+            center.y = 1.0 - center.y;
+            vec2 span = vec2((label.z - label.x) * sampleScale.x / 3.0, 0.0);
+            under = (textureLod(backdrop, center - span, 0.0).rgb + textureLod(backdrop, center, 0.0).rgb
+                   + textureLod(backdrop, center + span, 0.0).rgb) / 3.0;
+        } else {
+            under = texture(backdrop, uv).rgb;
+        }
+    }
     // 同一段文字按整段的背景选色，避免一个字跨过亮度分界时被切成黑白两半。
     for (int i = 0; i < sectionCount; ++i) {
         vec4 section = sections[i];
@@ -287,13 +376,36 @@ vec4 adapt(vec4 ink, vec2 pixel) {
             under += textureLod(backdrop, start + vec2((float(j) + 0.5) * span / 5.0, 0.0), 0.0).rgb;
         }
         under *= 0.2;
+        // 含未读染色等较强底色的胶囊，按整段留白均色合并底色再判黑白字。
+        if (section.z - section.y >= 18.0) {
+            float midY = 1.0 - (section.w - windowBox.y) / windowBox.w;
+            vec2 sx = (section.yz + vec2(6.0, -6.0) - windowBox.x) / windowBox.z;
+            vec4 left = textureLod(sampler, vec2(sx.x, midY), 0.0);
+            vec4 right = textureLod(sampler, vec2(sx.y, midY), 0.0);
+            vec4 secBase = left.a < right.a ? left : right;
+            if (abs(left.a - right.a) < 0.08 && secBase.a >= 0.25 && secBase.a < 0.96)
+                under = under * (1.0 - secBase.a) + referenceWhite * secBase.rgb;
+        }
         break;
     }
     // 玻璃上的深字采用炭灰，保留候选窗已经校准的深色。
     vec3 darkText = inputBase > 0.0 ? vec3(0.048, 0.054, 0.067) : vec3(0.094, 0.106, 0.133);
     vec3 dark = darkText * ink.a + 0.36 * (ink.rgb - floorValue);
-    float stroke = ink.a;
-    if (solidSelections) {
+    if (panel.a > 0.0) {
+        dark = mix(panel.rgb, darkText, panel.a);
+        coverage = 1.0;
+    } else if (label.z > label.x) {
+        // 按统一底色分离文字与高亮，保持 Qt 原始覆盖率，连最淡的一圈字边也一起变色。
+        vec4 tint = (solidSelections || launcher) ? labelTint(label) : vec4(0.0);
+        if (launcher && tint.a < 0.97) tint = vec4(0.0);
+        if (tint.a >= 0.995 || ink.a <= tint.a + 0.5 / 255.0) return ink;
+        under = under * (1.0 - tint.a) + referenceWhite * tint.rgb;
+        float stroke = (ink.a - tint.a) / (1.0 - tint.a);
+        dark = mix(tint.rgb, darkText, stroke);
+        coverage = 1.0 - smoothstep(0.15, 0.35, chroma);
+    } else if (solidSelections) {
+        // 已知布局之外是开关、选中块和玻璃高光。旧宿主未提交布局时才按周围像素估算。
+        if (labelCount > 0 && labelCount < 160) return ink;
         vec4 tl = textureOffset(sampler, texcoord0, ivec2(-5, -6));
         vec4 tr = textureOffset(sampler, texcoord0, ivec2(5, -6));
         vec4 bl = textureOffset(sampler, texcoord0, ivec2(-5, 6));
@@ -323,7 +435,7 @@ vec4 adapt(vec4 ink, vec2 pixel) {
                 // 至少两处留白的不透明度一致才合入高亮。底色已经预乘，反色只替换上面的笔画。
                 if (ink.a <= tint.a) return ink;
                 under = under * (1.0 - tint.a) + referenceWhite * tint.rgb;
-                stroke = (ink.a - tint.a) / (1.0 - tint.a);
+                float stroke = (ink.a - tint.a) / (1.0 - tint.a);
                 dark = mix(tint.rgb, darkText, stroke);
             }
         }
@@ -332,14 +444,12 @@ vec4 adapt(vec4 ink, vec2 pixel) {
     // 5. 在当前输出的亮度范围内判断局部明暗，保留启动器图标及其抗锯齿边缘。
     float luma = dot(under * under, vec3(0.2126, 0.7152, 0.0722));
     if (luma > lumaThreshold) {
-        if (launcher && (textureOffset(sampler, texcoord0, ivec2(1, 0)).a >= 0.97 ||
+        if (launcher && label.z == 0.0 && (textureOffset(sampler, texcoord0, ivec2(1, 0)).a >= 0.97 ||
                          textureOffset(sampler, texcoord0, ivec2(-1, 0)).a >= 0.97 ||
                          textureOffset(sampler, texcoord0, ivec2(0, 1)).a >= 0.97 ||
                          textureOffset(sampler, texcoord0, ivec2(0, -1)).a >= 0.97)) return ink;
-        // 只给中性深字加实抗锯齿边缘。按笔画覆盖率混合预乘颜色和透明度，不向周围像素扩散。
-        float weight = 0.38 * stroke * (1.0 - smoothstep(0.04, 0.14, chroma));
-        vec4 target = mix(vec4(dark, ink.a), vec4(darkText, 1.0), weight);
-        ink = mix(ink, target, coverage);
+        // 只替换前景颜色，不再二次加粗半透明笔画或改变字形透明度。
+        ink.rgb = mix(ink.rgb, dark, coverage);
     }
     return ink;
 }

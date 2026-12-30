@@ -1,2 +1,2 @@
-module com.zlx.desktop.kwin
+module org.desktopenhancer.kwin
 plugin desktopkwin

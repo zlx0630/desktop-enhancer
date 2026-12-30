@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import "../../../../../desktop-enhancer/glass" as Material
-import QtQuick.Controls as Controls
+import org.kde.plasma.core as PlasmaCore
 import org.kde.kirigami as Kirigami
 
 Item {
@@ -34,16 +34,21 @@ Item {
         tint: Qt.alpha(selectionColor(1, Kirigami.Theme.highlightColor), 0.54)
         z: -0.5
     }
-    // 中键随时查看未读列表，无未读时左键仍由原日历处理。
-    MouseArea {
-        id: hit
+    // 提示窗口由 Plasma 在顶栏外定位，避免落入顶栏玻璃反色区或被面板裁切。
+    PlasmaCore.ToolTipArea {
+        id: tip
+        objectName: "unreadTip"
         anchors.fill: parent
-        acceptedButtons: status.unread > 0 ? Qt.LeftButton | Qt.MiddleButton : Qt.MiddleButton
-        cursorShape: Qt.PointingHandCursor
-        hoverEnabled: status.unread > 0
-        onClicked: status.requestCenter()
-        Controls.ToolTip.visible: containsMouse && status.visible && status.unread > 0
-        Controls.ToolTip.delay: 450
-        Controls.ToolTip.text: qsTr("%1 条未读通知，点击查看消息").arg(status.unread)
+        active: status.visible && status.unread > 0
+        location: PlasmaCore.Types.TopEdge
+        mainText: qsTr("%1 条未读通知，点击查看消息").arg(status.unread)
+        // 中键随时查看未读列表，无未读时左键仍由原日历处理。
+        MouseArea {
+            id: hit
+            anchors.fill: parent
+            acceptedButtons: status.unread > 0 ? Qt.LeftButton | Qt.MiddleButton : Qt.MiddleButton
+            cursorShape: Qt.PointingHandCursor
+            onClicked: status.requestCenter()
+        }
     }
 }

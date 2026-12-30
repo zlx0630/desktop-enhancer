@@ -1,7 +1,7 @@
 {
     "KPackageStructure": "KWin/Script",
     "KPlugin": {
-        "Id": "zlx-tilecorners",
+        "Id": "enhancer-tilecorners",
         "Name": "Tile Corners (local effect)",
         "Name[zh_CN]": "分屏内角（用户目录）",
         "Description[zh_CN]": "让本次 KWin 会话识别用户安装的分屏圆角特效。",

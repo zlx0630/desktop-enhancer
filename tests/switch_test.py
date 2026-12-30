@@ -32,7 +32,7 @@ for interrupt in (False, True):
         original.parent.mkdir()
         original.write_text("original")
         for name in ("windowtitle","messageisland"):
-            folder=local/("share/plasma/plasmoids/com.zlx."+name)
+            folder=local/("share/plasma/plasmoids/org.desktopenhancer."+name)
             folder.mkdir(parents=True)
             (folder/"old").write_text(name)
 
@@ -76,5 +76,5 @@ for interrupt in (False, True):
         assert not (local/mod["GLASS"]).exists()
         assert not (cfg/"desktop-enhancer.json").exists()
         for name in ("windowtitle","messageisland"):
-            assert (local/("share/plasma/plasmoids/com.zlx."+name)/"old").read_text()==name
+            assert (local/("share/plasma/plasmoids/org.desktopenhancer."+name)/"old").read_text()==name
         print("Passed", "interruption" if interrupt else "install + restore")

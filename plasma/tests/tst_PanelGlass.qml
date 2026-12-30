@@ -1,8 +1,8 @@
 import QtQuick
 import QtQuick.Layouts
 import QtTest
-import "../plasmoids/com.zlx.windowtitle/contents/ui" as Panel
-import "../plasmoids/com.zlx.windowtitle/contents/ui/core" as Core
+import "../plasmoids/org.desktopenhancer.windowtitle/contents/ui" as Panel
+import "../plasmoids/org.desktopenhancer.windowtitle/contents/ui/core" as Core
 
 Item {
     id: screen
@@ -51,7 +51,7 @@ Item {
                 columnSpacing: 7
                 Item {
                     id: titleCell
-                    property var applet: ({plasmoid: {pluginName: "com.zlx.windowtitle"}})
+                    property var applet: ({plasmoid: {pluginName: "org.desktopenhancer.windowtitle"}})
                     implicitWidth: 140
                     implicitHeight: 28
                     Text {

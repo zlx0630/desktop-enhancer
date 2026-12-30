@@ -6,6 +6,8 @@ uniform vec4 ambient;
 uniform vec4 box;
 uniform float refractionWidth;
 uniform float cornerRadius;
+// 只处理分段顶栏。弹窗和输入法保留自己的遮罩与折射。
+uniform float capHalfPixel;
 // 输入状态印章的右上圆角。普通玻璃为零，只需要叠加边缘折射。
 uniform float sealRadius;
 uniform float opacity;
@@ -22,14 +24,20 @@ void main() {
     vec2 corner = max(q, 0.0);
     float arc = length(corner);
     float distanceToRim = radius - arc - min(max(q.x, q.y), 0.0);
-    if (distanceToRim <= 0.0) discard;
+    // 顶栏圆角外侧也要保留半像素。直边与原有 Qt 渐变保持一致。
+    float cap = capHalfPixel > 0.0 ? smoothstep(-2.0, 0.0, q.x) : 0.0;
+    if (distanceToRim <= -capHalfPixel) discard;
 
     // 2. smoothstep 最大斜率为 1.5，位移取带宽的 40%，采样深度始终递增，避免边缘翻折。
     float band = min(radius, refractionWidth);
     float edge = band > 0.0 ? 1.0 - smoothstep(0.0, band, distanceToRim) : 0.0;
     if (edge <= 0.0 && sealRadius <= 0.0) discard;
     vec2 normal = sign(p) * corner / max(arc, 0.001);
-    vec2 source = pixel - normal * (0.4 * band * edge);
+    // 半分辨率底图的最外圈可能混有清晰壁纸，圆角从玻璃内部取色后再过渡到原折射。
+    float blend = cap * (1.0 - smoothstep(1.1, 3.5, distanceToRim));
+    float offset = 0.4 * band * edge;
+    offset = mix(offset, max(offset, min(3.0, radius) - distanceToRim), blend);
+    vec2 source = pixel - normal * offset;
     // 状态框比原生单行遮罩略高，上下只取遮罩内的模糊色。
     if (sealRadius > 0.0) source = clamp(source, vec2(4.0), box.zw - 4.0);
 
@@ -43,5 +51,7 @@ void main() {
 
     // 4. 只叠加折射后的背景原色，避免在均匀暗底上画出固定的左上亮边。
     float a = (sealRadius > 0.0 ? 1.0 : 0.62 * edge) * opacity * smoothstep(0.0, 1.15, distanceToRim);
+    // 在整数遮罩开始前完成覆盖，让模糊与原画按真实圆弧平滑交接。
+    if (blend > 0.0) a = mix(a, opacity * smoothstep(-capHalfPixel, capHalfPixel, distanceToRim), blend);
     fragColor = vec4(light * a, a);
 }

@@ -63,7 +63,7 @@ install(FILES gaps/plasma-window-gaps.service DESTINATION share/desktop-enhancer
 install(DIRECTORY effects/ DESTINATION share/kwin/effects)
 install(DIRECTORY extras/desktopdots DESTINATION share/kwin/scripts COMPONENT desktopdots)
 # 1. 安装目录与 KWin 读取的布局标识保持一致。
-set(SWITCHER_SOURCE "tabbox/zlx_liquid_preview")
+set(SWITCHER_SOURCE "tabbox/enhancer_liquid_preview")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SWITCHER_SOURCE}/metadata.json")
 file(READ "${SWITCHER_SOURCE}/metadata.json" SWITCHER_METADATA)
 string(JSON SWITCHER_ID GET "${SWITCHER_METADATA}" KPlugin Id)

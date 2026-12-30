@@ -446,7 +446,7 @@
 +{
 +    const QString plasma = QStringLiteral("org.kde.plasmashell");
 +    const QString palettePath = QStringLiteral("/DesktopEnhancer/Wallpaper");
-+    const QString paletteInterface = QStringLiteral("com.zlx.Desktop.Wallpaper");
++    const QString paletteInterface = QStringLiteral("org.desktopenhancer.Desktop.Wallpaper");
 +    const QString properties = QStringLiteral("org.freedesktop.DBus.Properties");
 +}
 +

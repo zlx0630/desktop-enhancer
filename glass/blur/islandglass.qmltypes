@@ -4,7 +4,7 @@ Module {
         name: "IslandGlass"
         prototype: "QObject"
         accessSemantics: "reference"
-        exports: ["org.zlx.desktop.blur/IslandGlass 1.0"]
+        exports: ["org.desktopenhancer.blur/IslandGlass 1.0"]
         exportMetaObjectRevisions: [256]
         Method {
             name: "apply"

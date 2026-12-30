@@ -1,3 +1,4 @@
+#include "../../glass/TextPublisher.h"
 #include "TaskSource.h"
 #include <QDBusConnection>
 #include <QGuiApplication>
@@ -54,6 +55,8 @@ public:
         // 让 Plasma 延迟创建的日历、托盘和启动器直接使用原生文字，避免逐个遍历、重绑列表项。
         if (QGuiApplication::applicationName() == QStringLiteral("plasmashell")) {
             QQuickWindow::setTextRenderType(QQuickWindow::NativeTextRendering);
+            static auto *publisher = new GlassText::Publisher(qGuiApp);
+            Q_UNUSED(publisher)
         }
         initializePanelBackdrop(engine);
     }

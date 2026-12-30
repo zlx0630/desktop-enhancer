@@ -23,8 +23,8 @@ PARTS = (
     "lib/desktop-enhancer/libdesktop_plasma_runtime.so",
     "bin/desktop-enhancer", "bin/desktop-enhancer-settings", "bin/plasma-window-gaps",
     "share/applications/desktop-enhancer.desktop",
-    "share/plasma/plasmoids/com.zlx.messageisland",
-    "share/plasma/plasmoids/com.zlx.windowtitle",
+    "share/plasma/plasmoids/org.desktopenhancer.messageisland",
+    "share/plasma/plasmoids/org.desktopenhancer.windowtitle",
     "share/kwin/scripts/desktop-enhancer",
 )
 GAPS = "plasma-window-gaps.service"

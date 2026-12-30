@@ -24,7 +24,7 @@ struct Hint : InputContextProperty {
 class StatusLabel final : public AddonInstance {
 public:
     explicit StatusLabel(Instance *instance) : instance_(instance) {
-        if (!instance->inputContextManager().registerProperty("zlxModeSeal", &hints_)) return;
+        if (!instance->inputContextManager().registerProperty("enhancerModeSeal", &hints_)) return;
         focus_ = instance->watchEvent(EventType::InputContextFocusOut, EventWatcherPhase::Default,
             [this](Event &event) { dismiss(static_cast<InputContextEvent &>(event).inputContext()); });
         // 在旧版模块之前处理原始状态。旧版只认雾、abc、ABC，不会重复处理新标签。
@@ -78,7 +78,7 @@ public:
     }
     // 移走模块配置后允许原进程立即停用，避免为了回退断开 KWin 的输入通道。
     void reloadConfig() override {
-        enabled_ = !StandardPaths::global().locate(StandardPathsType::PkgData, "addon/zlxmodeseal.conf").empty();
+        enabled_ = !StandardPaths::global().locate(StandardPathsType::PkgData, "addon/enhancermodeseal.conf").empty();
         if (!enabled_) dismiss(owner_.get());
     }
 private:
@@ -91,7 +91,7 @@ private:
         if (!module) return;
         auto *bus = module->call<IDBusModule::bus>();
         if (!bus) return;
-        auto signal = bus->createSignal("/DesktopEnhancer", "com.zlx.Desktop.Optics", "ModeHint");
+        auto signal = bus->createSignal("/DesktopEnhancer", "org.desktopenhancer.Desktop.Optics", "ModeHint");
         if (!signal) return;
         signal.setDestination("org.kde.KWin");
         signal << state;
@@ -128,4 +128,4 @@ public:
     }
 };
 }
-FCITX_ADDON_FACTORY_V2(zlxmodeseal, StatusFactory)
+FCITX_ADDON_FACTORY_V2(enhancermodeseal, StatusFactory)

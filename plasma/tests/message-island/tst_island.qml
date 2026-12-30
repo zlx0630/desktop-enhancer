@@ -1,8 +1,8 @@
 import QtQuick
 import QtTest
 import org.kde.kirigami as Kirigami
-import "../../plasmoids/com.zlx.messageisland/contents/ui" as UI
-import "../../plasmoids/com.zlx.windowtitle/contents/ui" as Panel
+import "../../plasmoids/org.desktopenhancer.messageisland/contents/ui" as UI
+import "../../plasmoids/org.desktopenhancer.windowtitle/contents/ui" as Panel
 
 Item {
     width: 900
@@ -31,18 +31,24 @@ Item {
         name: "Island"
         when: windowShown
         function test_unread() {
+            const tip = findChild(unread, "unreadTip")
+            verify(tip)
             verify(unread.visible)
+            compare(tip.active, false)
             mouseClick(unread,30,12)
             compare(requested.count,0)
             unread.unread = 2
             verify(unread.visible)
+            compare(tip.active, true)
             mouseClick(unread,30,12)
             compare(requested.count,1)
             unread.available = false
             verify(!unread.visible)
+            compare(tip.active, false)
             unread.available = true
             unread.unread = 0
             verify(unread.visible)
+            compare(tip.active, false)
             mouseClick(unread,30,12,Qt.MiddleButton)
             compare(requested.count,2)
         }

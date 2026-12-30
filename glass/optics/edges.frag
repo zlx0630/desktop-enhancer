@@ -1,4 +1,4 @@
-// 沿窗口外侧的留白绘制。托盘连接处取两端底色，底部仅使用应用图标的代表色。
+// 沿窗口外侧的留白绘制。上沿沿用窗口底色，托盘连接处取两端底色，底部仅使用应用图标的代表色。
 uniform sampler2D rim;
 uniform vec4 box;
 uniform vec4 top;
@@ -21,7 +21,14 @@ vec4 sheet(vec4 paper, float inset, float start, float end) {
 }
 
 void main() {
-    if (top.z < 0.0) {
+    if (top.z > 0.0) {
+        // 两侧用水平切线接回原窗口上沿。窄带的采样中心始终落在这一扇窗口内。
+        float ramp = min(0.49 * box.z, 3.3 * box.w);
+        float rise = smoothstep(0.0, ramp, min(pixel.x, box.z - pixel.x));
+        float alpha = smoothstep(-0.45, 0.55, pixel.y - box.w * (1.0 - rise));
+        vec3 tone = texture(rim, vec2((pixel.x + box.x - top.x) * top.z, 0.5)).rgb;
+        fragColor = vec4(tone * alpha, alpha);
+    } else if (top.z < 0.0) {
         // 连接处自然收腰，两端取各自的实际玻璃颜色，在同一输出色域内平滑过渡。
         float edge = min(pixel.x, box.z - pixel.x);
         float inset = min(0.29 * box.z, 1.5 * box.w);

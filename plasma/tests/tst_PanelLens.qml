@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtTest
-import "../plasmoids/com.zlx.windowtitle/contents/ui" as Panel
+import "../plasmoids/org.desktopenhancer.windowtitle/contents/ui" as Panel
 
 Item {
     id: scene

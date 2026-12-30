@@ -11,7 +11,7 @@
 class OpticsLoader : public QObject {
     Q_OBJECT
     const QString root = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
-        + QStringLiteral("/kwin/scripts/zlx-optics/contents/plugins");
+        + QStringLiteral("/kwin/scripts/enhancer-optics/contents/plugins");
     bool added = false;
 public:
     OpticsLoader() {
@@ -23,11 +23,11 @@ public:
         QTimer::singleShot(0, this, [] {
             QSettings config(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
                              + QStringLiteral("/kwinrc"), QSettings::IniFormat);
-            if (!config.value(QStringLiteral("Plugins/zlx_opticsEnabled"), false).toBool()) return;
+            if (!config.value(QStringLiteral("Plugins/enhancer_opticsEnabled"), false).toBool()) return;
             const auto bus = QDBusConnection::sessionBus();
             auto call = QDBusMessage::createMethodCall(bus.baseService(), QStringLiteral("/Effects"),
                 QStringLiteral("org.kde.kwin.Effects"), QStringLiteral("loadEffect"));
-            call << QStringLiteral("zlx_optics");
+            call << QStringLiteral("enhancer_optics");
             bus.call(call, QDBus::NoBlock);
         });
     }
