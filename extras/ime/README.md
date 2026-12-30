@@ -14,7 +14,7 @@ qdbus6 org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1.ReloadAddonConfi
 
 整行底色和文字随 Fcitx 立即切换。多行候选窗更新时，玻璃猫耳在顶部 16 像素留白内展开，壁纸色流光从左滑到耳根，点亮内耳。默认速度下全程约 210 毫秒。连打不会把流光拉回起点，走完后下一次候选更新才会发出新的一道，停手后不补播。
 
-每次更新仍会让左右耳交替轻抖、选中行左侧的 7 像素滚珠弹性拉伸。快打时短暂弹出迷你气泡。猫眼在耳根下方自然眨动，固定占用首行文字上方 6 个逻辑像素的留白。首行显示拼音或选中候选词时，眼睛都不会盖住文字。[Rust 动画模块](../../kwin/src/ime.rs) 按系统动画倍率推进，收敛后停止请求重绘。关闭系统动画时保持静止。特效不读取按键或候选内容。
+每次更新仍会让左右耳交替轻抖、选中行左侧的 7 像素滚珠弹性拉伸，猫耳在停顿选词期间保持展开 `1.9 秒`，`1.1 秒` 时自然首次眨眼（此后每 `2.2 秒` 眨一次）。候选窗首次弹出带 `105ms OutQuint` 柔和淡入，切换候选行时通过 `CandidateRow` 信号让滚珠跨行弹性滑渡。快打时短暂弹出迷你气泡。猫眼固定占用首行文字上方 6 个逻辑像素的留白，不会盖住文字。[Rust 动画模块](../../kwin/src/ime.rs) 按系统动画倍率推进，收敛后停止请求重绘。关闭系统动画时保持静止。特效不读取按键或候选内容。
 
 [前景着色器](../../glass/optics/ink.frag) 根据 `highlight.png` 的预乘颜色识别选中条。不透明笔画盖住底色时，着色器在同一行距玻璃左边缘 16 个逻辑像素处检查选中条。普通候选字即使是纯白，也会在浅色页面上转为深色，并保留抗锯齿边缘。这个取样位置依赖竖排、整行高亮和左侧留白。调整主题边距时，需确认取样处仍在标记与序号之间。右下角的两个翻页按钮仍按图标处理。
 
@@ -24,7 +24,7 @@ qdbus6 org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1.ReloadAddonConfi
 
 [状态模块](status.cpp) 在雾凇生成紧凑提示时显示「中」「EN」或「A」，约 600 毫秒后退出。开启 Caps Lock 时优先显示 A，关闭后回到当前输入模式。保持 `ShowInputMethodInformation` 和 `CompactInputMethodInformation` 开启。密码框、敏感输入框、已有候选或预编辑时跳过。模块只向当前会话的 KWin 发送模式编号，开始输入和失焦时撤销提示。
 
-使用流光主题与新版 `enhancer_optics` 时，[状态着色器](../../glass/optics/seal.frag) 在光标旁绘制 44×44 逻辑像素的圆角玻璃，按当前屏的壁纸取色，整枚提示共用一组背景采样。中文沿边扫过壁纸色，英文快速扫过白光，大写时细框合拢并点亮字母下方的指示灯。关闭动画仍保留状态文字、耳形和锁定标记。没有合成器支持、总线不可用或单行尺寸不匹配时保留 Fcitx 原生文字。
+使用流光主题与新版 `enhancer_optics` 时，[状态着色器](../../glass/optics/seal.frag) 在光标旁绘制 44×44 逻辑像素的圆角玻璃（`105ms OutQuart` 微弹入场），按当前屏的壁纸取色，整枚提示共用一组背景采样。中文保持壁纸主色柔和扫光，英文偏冷银白锐利快扫，大写锁定混入暖琥珀警示调并点亮字母下方指示灯。状态模块同时兼容雾凇、小鹤、白霜、原版 Rime 与常见拼音输入法的单字模式提示。关闭动画仍保留状态文字、耳形和锁定标记。没有合成器支持、总线不可用或单行尺寸不匹配时保留 Fcitx 原生文字。
 
 ### 本机编译
 
@@ -53,7 +53,7 @@ qdbus6 org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1.Refresh
 qdbus6 org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1.ReloadAddonConfig enhancermodeseal
 ```
 
-从旧版 `enhancermodehint` 升级或首次安装时，`Refresh` 可在当前进程加载新模块。覆盖已加载的同名二进制后需重新登录。通过 `qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.supportInformation enhancer_optics` 检查 `shaderRoot` 为 `:/enhancer-optics/edge-flow/`。在普通输入框切换中英文和大小写，`sealDrawCount` 应增加。快速切回中文并输入 `nihao`，应直接显示候选词。
+从旧版 `enhancermodehint` 升级或首次安装时，`Refresh` 可在当前进程加载新模块。覆盖已加载的同名二进制后需重新登录。通过 `qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.supportInformation enhancer_optics` 检查 `shaderRoot` 为 `:/enhancer-optics/prism-rim-v5/`。在普通输入框切换中英文和大小写，`sealDrawCount` 应增加。快速切回中文并输入 `nihao`，应直接显示候选词。
 
 如需停用，移走 `enhancermodeseal.conf` 并再次执行上面的 `ReloadAddonConfig enhancermodeseal`。恢复旧模块时将备份放回 `enhancermodehint.conf` 后执行 `Refresh`。
 

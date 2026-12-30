@@ -17,6 +17,8 @@ uniform vec3 accent;
 uniform vec4 sealShape;
 // 流光位置或合拢进度，流光强度。
 uniform vec2 sealLight;
+// 入场微弹缩放比例。
+uniform float sealScale;
 
 /**
  * @param p 相对于线段起点的逻辑坐标
@@ -83,7 +85,8 @@ vec3 illuminate(vec2 p, float rim, vec3 mark, vec3 tone, vec3 base) {
 void main() {
     // 1. 整个输入表面只有 44×44 的圆角内框可见，原生文字、阴影区不再参与着色。
     vec2 pixel = windowBox.xy + vec2(texcoord0.x, 1.0 - texcoord0.y) * windowBox.zw;
-    vec2 p = pixel - 22.0;
+    vec2 p = (pixel - 22.0) / max(0.5, sealScale);
+    vec2 sp = p + 22.0;
     float radius = p.x > 0.0 && p.y < 0.0 ? sealShape.z : 12.0;
     vec2 q = abs(p) - 22.0 + radius;
     float depth = radius - length(max(q, vec2(0.0))) - min(max(q.x, q.y), 0.0);
@@ -97,19 +100,26 @@ void main() {
                 + textureLod(backdrop, uv - vec2(delta.x, -delta.y), 0.0).rgb) * 0.25;
     bool light = dot(under * under, vec3(0.2126, 0.7152, 0.0722)) > lumaThreshold;
     vec3 sky = any(greaterThan(accent, vec3(0.0))) ? accent : vec3(0.28, 0.32, 0.34);
+    // 语义微区分：中文保持壁纸主色；英文偏冷银白；大写锁定混入暖琥珀警示调。
+    if (sealShape.x == 2.0) sky = mix(sky, vec3(0.76, 0.88, 1.0), 0.52);
     vec3 ink = light ? vec3(0.083, 0.091, 0.11) : vec3(0.97, 0.985, 1.0);
     vec3 mark = mix(sky, ink, light ? 0.24 : 0.68);
     vec3 tone = mix(sky, vec3(1.0), light ? 0.12 : 0.50);
+    if (sealShape.x == 3.0) {
+        vec3 amber = vec3(1.0, 0.68, 0.34);
+        mark = mix(mark, amber, 0.58);
+        tone = mix(tone, amber, 0.68);
+    }
     vec3 tint = light ? vec3(0.96, 0.98, 1.0) : vec3(0.08, 0.10, 0.10);
     vec3 base = mix(clamp(under / referenceWhite, 0.0, 1.0), tint, light ? 0.52 : 0.56);
     base = mix(base, sky, 0.14);
-    base = mix(base, vec3(1.0), 0.28 * (1.0 - smoothstep(0.0, 13.0, pixel.y)));
-    base = mix(base, tone, 0.17 * smoothstep(30.0, 44.0, pixel.y));
+    base = mix(base, vec3(1.0), 0.28 * (1.0 - smoothstep(0.0, 13.0, sp.y)));
+    base = mix(base, tone, 0.17 * smoothstep(30.0, 44.0, sp.y));
     base = illuminate(p, abs(depth - 0.85), mark, tone, base);
 
     // 3. 字形取自当前桌面字体的独立覆盖率，抗锯齿边缘与玻璃一起预乘。
-    float signInk = 0.82 * signature(pixel);
-    vec2 glyph = vec2((sealShape.x - 1.0 + pixel.x / 44.0) / 3.0, pixel.y / 44.0);
+    float signInk = 0.82 * signature(sp);
+    vec2 glyph = vec2((sealShape.x - 1.0 + sp.x / 44.0) / 3.0, sp.y / 44.0);
     float stroke = textureLod(letters, glyph, 0.0).a;
     float alpha = light ? 0.69 : 0.77;
     vec4 color = mix(vec4(base * alpha, alpha), vec4(mark, 1.0), signInk);

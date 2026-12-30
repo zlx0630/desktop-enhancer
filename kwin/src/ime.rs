@@ -18,6 +18,8 @@ mod ffi {
         power: f32,
         /// 整枚提示退出时的不透明度。
         opacity: f32,
+        /// 整枚提示入场微弹缩放比例（0.86→1.0）。
+        scale: f32,
     }
 
     /// 静止时仅检查 repaint，KWin 沿用着色器的静止参数。
@@ -25,6 +27,8 @@ mod ffi {
     struct ImeFrame {
         /// 本帧有动效，需要继续重绘候选窗。
         repaint: bool,
+        /// 候选窗入场不透明度（0→1）。
+        appear: f32,
         /// 猫耳生长比例，允许轻微回弹。
         ear_grow: f32,
         /// 左耳偏移。
@@ -41,6 +45,10 @@ mod ffi {
         bead_squash: f32,
         /// 连打时小气泡的剩余生命比例。
         mini_life: f32,
+        /// 滚珠纵向坐标（逻辑像素，<=0 时回退至行中心）。
+        bead_y: f32,
+        /// 滚珠纵向滑行速度（用于拉伸变形）。
+        bead_vel: f32,
     }
 
     extern "Rust" {
@@ -49,6 +57,7 @@ mod ffi {
         fn new_animation() -> Box<ImeAnimation>;
         fn reset(self: &mut ImeAnimation);
         fn pulse(self: &mut ImeAnimation, now_ms: i64, scale_ms: i32);
+        fn set_row(self: &mut ImeAnimation, now_ms: i64, scale_ms: i32, row: i32, total: i32);
         fn frame(
             self: &mut ImeAnimation,
             now_ms: i64,
@@ -98,6 +107,12 @@ fn seal_frame(mode: u32, elapsed_ms: i64, scale_ms: i32) -> ffi::SealFrame {
     // 3. 静止段不占用刷新周期，宿主在退出前唤醒一次。退出与 Fcitx 的 600 毫秒计时同步。
     let fading = animated && (493..600).contains(&elapsed_ms);
     let moving_until = if mode == 3 { duration } else { 313.0 };
+    let scale = if animated {
+        let s = (t / 105.0).clamp(0.0, 1.0);
+        0.86 + 0.14 * (1.0 - (1.0 - s).powi(4))
+    } else {
+        1.0
+    };
     ffi::SealFrame {
         mode,
         repaint: animated && (t < moving_until || fading),
@@ -110,6 +125,7 @@ fn seal_frame(mode: u32, elapsed_ms: i64, scale_ms: i32) -> ffi::SealFrame {
         } else {
             1.0
         },
+        scale,
     }
 }
 
@@ -140,6 +156,10 @@ struct ImeAnimation {
     last_pulse_ms: Option<i64>,
     /// 下一次更新是否轻抖右耳，首帧从左耳开始。
     right_next: bool,
+    /// 选中行目标归一化坐标（<0 表示未提供行信息，回退到着色器行中心）。
+    row_target: f32,
+    /// 滚珠纵向弹簧位置。
+    row_spring: Spring,
     /// 收敛后释放这轮运动，保留左右耳交替顺序。
     motion: Option<Motion>,
 }
@@ -170,13 +190,47 @@ struct Motion {
 
 /// @return 每个 KWin 特效实例独占的动效状态，按键和绘制过程中无需分配内存。
 fn new_animation() -> Box<ImeAnimation> {
-    Box::default()
+    Box::new(ImeAnimation {
+        row_target: -1.0,
+        ..ImeAnimation::default()
+    })
 }
 
 impl ImeAnimation {
-    /// 切换候选窗时清空旧窗口的进度和连打记录。
+    /// 切换候选窗时清空旧窗口的进度、行位置和连打记录。
     fn reset(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            row_target: -1.0,
+            ..Self::default()
+        };
+    }
+
+    /// 更新当前高亮候选行位置，驱动嘿咻滚珠纵向弹性滑渡。
+    fn set_row(&mut self, now_ms: i64, scale_ms: i32, row: i32, total: i32) {
+        if row < 0 || total <= 0 {
+            self.row_target = -1.0;
+            self.row_spring = Spring::default();
+            return;
+        }
+        let norm = ((row as f32 + 0.5) / total as f32).clamp(0.0, 1.0);
+        if self.row_target < 0.0 || scale_ms <= 1 {
+            self.row_target = norm;
+            self.row_spring = Spring {
+                position: norm,
+                velocity: 0.0,
+            };
+            return;
+        }
+        if (norm - self.row_target).abs() > 0.001 {
+            self.row_target = norm;
+            let motion = self.motion.get_or_insert_with(|| Motion {
+                last_tick_ms: now_ms,
+                blink_timer: 1.1,
+                streak: 1.0,
+                ..Motion::default()
+            });
+            motion.bead.velocity = (motion.bead.velocity - 6.0).clamp(-24.0, 24.0);
+        }
     }
 
     /// 接收候选内容更新，系统关闭动画时忽略。
@@ -190,14 +244,15 @@ impl ImeAnimation {
         let speed = (scale_ms as f32 / 200.0).max(0.25);
         let motion = self.motion.get_or_insert_with(|| Motion {
             last_tick_ms: now_ms,
+            blink_timer: 1.1,
             ..Motion::default()
         });
         if motion.streak >= 1.0 {
             motion.streak = 0.0;
         }
 
-        // 2. 每次更新都立即反馈到耳朵和滚珠，气泡快消失时才允许再次弹出。
-        motion.hold_until_ms = now_ms + (680.0 * speed) as i64;
+        // 2. 延长猫耳停留至 1.9 秒，保证停顿选词期间可以自然看到眨眼动作。
+        motion.hold_until_ms = now_ms + (1900.0 * speed) as i64;
         let ear = &mut motion.twitch[usize::from(self.right_next)];
         self.right_next = !self.right_next;
         ear.velocity = (ear.velocity + 0.24).clamp(-0.55, 0.55);
@@ -218,15 +273,39 @@ impl ImeAnimation {
     /// @param height 玻璃高度，单位逻辑像素
     /// @return 本帧的着色器参数和下一帧重绘请求
     fn frame(&mut self, now_ms: i64, scale_ms: i32, width: i32, height: i32) -> ffi::ImeFrame {
-        let Some(motion) = &mut self.motion else {
-            return ffi::ImeFrame::default();
+        let speed = (scale_ms as f32 / 100.0).max(0.25);
+        let appear = if scale_ms <= 1 {
+            1.0
+        } else {
+            let t = (now_ms.max(0) as f32 / (105.0 * speed)).clamp(0.0, 1.0);
+            1.0 - (1.0 - t).powi(5)
         };
+        let bead_y_now = if self.row_target >= 0.0 && height >= 60 {
+            5.0 + self.row_spring.position * (height - 10).max(1) as f32
+        } else {
+            -1.0
+        };
+        let row_moving = self.row_target >= 0.0
+            && ((self.row_spring.position - self.row_target).abs() >= 0.002
+                || self.row_spring.velocity.abs() >= 0.02);
         if height < 60 || width < 110 || scale_ms <= 1 {
-            return ffi::ImeFrame::default();
+            return ffi::ImeFrame {
+                appear: 1.0,
+                bead_y: bead_y_now,
+                ..ffi::ImeFrame::default()
+            };
         }
+        let Some(motion) = &mut self.motion else {
+            return ffi::ImeFrame {
+                repaint: row_moving,
+                appear: 1.0,
+                blink_scale: 1.0,
+                bead_y: bead_y_now,
+                ..ffi::ImeFrame::default()
+            };
+        };
 
         // 1. 限制掉帧后的积分步长，按最后一次输入决定猫耳保持展开还是收回。
-        let speed = (scale_ms as f32 / 100.0).max(0.25);
         let dt = (now_ms - motion.last_tick_ms).clamp(1, 50) as f32 / 1000.0 / speed;
         motion.last_tick_ms = now_ms;
         let holding = now_ms < motion.hold_until_ms;
@@ -243,6 +322,10 @@ impl ImeAnimation {
             ear.step(dt, 0.0, 360.0, 16.0, (-0.35, 0.35));
         }
         motion.bead.step(dt, 0.0, 420.0, 16.0, (-1.5, 1.5));
+        if self.row_target >= 0.0 {
+            self.row_spring
+                .step(dt, self.row_target, 380.0, 24.0, (0.0, 1.0));
+        }
         motion.mini_life = (motion.mini_life - dt / 0.34).max(0.0);
 
         // 2. 流光进入耳根时只点亮一次内耳，跨帧掠过触发点也不会漏掉。
@@ -256,15 +339,31 @@ impl ImeAnimation {
         motion.ear_glow *= (-dt / 0.22).exp();
         if motion.grow.position > 0.35 {
             motion.blink_timer += dt;
-            if motion.blink_timer > 2.6 {
+            if motion.blink_timer > 2.2 {
                 motion.blink_timer = 0.0;
                 motion.blink_progress = 1.0;
             }
         }
         motion.blink_progress = (motion.blink_progress - dt / 0.16).max(0.0);
 
+        let bead_y = if self.row_target >= 0.0 {
+            5.0 + self.row_spring.position * (height - 10).max(1) as f32
+        } else {
+            -1.0
+        };
+        let bead_vel = if self.row_target >= 0.0 {
+            (self.row_spring.velocity * 0.16).clamp(-0.48, 0.48)
+        } else {
+            0.0
+        };
+        let row_settled = self.row_target < 0.0
+            || ((self.row_spring.position - self.row_target).abs() < 0.002
+                && self.row_spring.velocity.abs() < 0.02);
+
         // 3. 各项反馈都已消退时停止重绘，下一次更新从静止状态唤醒。
         if !holding
+            && appear >= 0.999
+            && row_settled
             && motion.grow.position < 0.004
             && motion.grow.velocity.abs() < 0.02
             && motion.twitch.iter().all(|ear| ear.position.abs() < 0.004)
@@ -275,10 +374,16 @@ impl ImeAnimation {
             && motion.mini_life <= 0.0
         {
             self.motion = None;
-            return ffi::ImeFrame::default();
+            return ffi::ImeFrame {
+                appear: 1.0,
+                blink_scale: 1.0,
+                bead_y,
+                ..ffi::ImeFrame::default()
+            };
         }
         ffi::ImeFrame {
             repaint: true,
+            appear,
             ear_grow: motion.grow.position,
             twitch_left: motion.twitch[0].position,
             twitch_right: motion.twitch[1].position,
@@ -287,6 +392,8 @@ impl ImeAnimation {
             blink_scale: (std::f32::consts::PI * motion.blink_progress).cos().abs(),
             bead_squash: motion.bead.position,
             mini_life: motion.mini_life,
+            bead_y,
+            bead_vel,
         }
     }
 }
@@ -307,11 +414,15 @@ mod tests {
         assert!(locked.sweep == 1.0 && !locked.repaint);
         for mode in 1..=3 {
             assert_eq!(seal_frame(mode, 0, 100).opacity, 1.0);
+            assert!(seal_frame(mode, 0, 100).scale < 0.9);
+            assert_eq!(seal_frame(mode, 120, 100).scale, 1.0);
             assert!(!seal_frame(mode, 475, 500).repaint);
             let fade = seal_frame(mode, 545, 100);
             assert!(fade.repaint && (0.45..0.55).contains(&fade.opacity));
             let still = seal_frame(mode, 545, 1);
-            assert!(!still.repaint && still.opacity == 1.0 && still.power == 0.0);
+            assert!(
+                !still.repaint && still.opacity == 1.0 && still.power == 0.0 && still.scale == 1.0
+            );
             assert_eq!(seal_frame(mode, 600, 100).opacity, 0.0);
             assert!(!seal_frame(mode, 600, 100).repaint);
             assert_eq!(seal_frame(mode, 900, 100).mode, 0);
@@ -327,7 +438,7 @@ mod tests {
             let mut next_pulse = 0;
             let mut previous = ffi::ImeFrame::default();
             let mut arrivals = Vec::new();
-            for tick in 0..=hz * 3 {
+            for tick in 0..=hz * 4 {
                 let now = tick * 1000 / hz;
                 while next_pulse <= now && next_pulse <= 480 {
                     ime.pulse(next_pulse, 200);
@@ -347,6 +458,36 @@ mod tests {
             assert!(arrivals[1] < 480 && (640..=680).contains(&arrivals[2]));
             assert!(!previous.repaint);
         }
+    }
+
+    #[test]
+    fn blink_and_row_glide_settle_cleanly() {
+        let mut ime = new_animation();
+        ime.pulse(0, 200);
+        ime.set_row(0, 100, 1, 5);
+        let mut blinked = false;
+        let mut glided = false;
+        let mut early_appear = 1.0_f32;
+        for now in (10..=4200).step_by(20) {
+            if now == 210 {
+                ime.set_row(now, 100, 3, 5);
+            }
+            let f = ime.frame(now, 100, 188, 248);
+            if now == 30 {
+                early_appear = f.appear;
+            }
+            if (900..=1500).contains(&now) && f.ear_grow > 0.9 && f.blink_scale < 0.5 {
+                blinked = true;
+            }
+            if (220..=360).contains(&now) && f.bead_vel.abs() > 0.02 {
+                glided = true;
+            }
+        }
+        assert!(early_appear > 0.0 && early_appear < 0.95);
+        assert!(blinked, "猫耳停留期间应自然触发一次眨眼");
+        assert!(glided, "切换候选行时滚珠应产生纵向滑行速度");
+        let idle = ime.frame(4500, 100, 188, 248);
+        assert!(!idle.repaint && idle.appear == 1.0 && idle.bead_y > 100.0);
     }
 
     #[test]
@@ -373,18 +514,18 @@ mod tests {
     fn slow_single_pulse_and_idle_respect_system_timing() {
         let mut ime = new_animation();
         ime.pulse(0, 400);
-        for now in (10..=4000).step_by(10) {
+        for now in (10..=6000).step_by(10) {
             let frame = ime.frame(now, 200, 188, 248);
             match now {
                 200 => assert!(frame.streak < 0.5 && frame.ear_glow == 0.0),
                 350 => assert!(frame.ear_glow > 0.9),
                 500 => assert!(frame.streak >= 1.0 && frame.repaint),
-                4000 => assert!(!frame.repaint),
+                6000 => assert!(!frame.repaint),
                 _ => {}
             }
         }
-        ime.pulse(4100, 200);
-        assert!(ime.frame(4110, 100, 188, 248).streak < 0.1);
+        ime.pulse(6100, 200);
+        assert!(ime.frame(6110, 100, 188, 248).streak < 0.1);
     }
 
     #[test]

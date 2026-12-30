@@ -6,6 +6,8 @@ uniform vec4 nearPage;
 uniform vec4 farPage;
 uniform float white;
 uniform float turn;
+// 跨屏过门光缝：x=0 常规轮廓；±1 左右竖边，±2 上下横边；y=强度。
+uniform vec4 portal;
 in vec2 pixel;
 out vec4 fragColor;
 
@@ -21,6 +23,20 @@ vec4 sheet(vec4 paper, float inset, float start, float end) {
 }
 
 void main() {
+    if (portal.x != 0.0) {
+        bool verticalSeam = abs(portal.x) < 1.5;
+        float dist = verticalSeam
+            ? (portal.x > 0.0 ? (box.z - pixel.x) : pixel.x)
+            : (portal.x > 0.0 ? (box.w - pixel.y) : pixel.y);
+        float along = verticalSeam ? (pixel.y / max(1.0, box.w)) : (pixel.x / max(1.0, box.z));
+        float span = pow(max(0.0, 1.0 - pow(2.0 * along - 1.0, 2.0)), 1.45);
+        float core = exp(-max(0.0, dist) * 0.58);
+        float glow = exp(-max(0.0, dist) * 0.13);
+        float alpha = clamp((glow * 0.56 + core * 0.92) * portal.y * span, 0.0, 1.0);
+        vec3 col = mix(nearPage.rgb, vec3(1.0), clamp(core * 0.78, 0.0, 1.0)) * white;
+        fragColor = vec4(col * alpha, alpha);
+        return;
+    }
     if (top.z > 0.0) {
         // 两侧用水平切线接回原窗口上沿。窄带的采样中心始终落在这一扇窗口内。
         float ramp = min(0.49 * box.z, 3.3 * box.w);

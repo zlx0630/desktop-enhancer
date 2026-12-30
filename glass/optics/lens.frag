@@ -11,6 +11,7 @@ uniform float capHalfPixel;
 // 输入状态印章的右上圆角。普通玻璃为零，只需要叠加边缘折射。
 uniform float sealRadius;
 uniform float opacity;
+uniform float white;
 in vec2 pixel;
 out vec4 fragColor;
 
@@ -45,12 +46,44 @@ void main() {
     vec2 lo = max(box.xy, valid.xy);
     vec2 hi = min(box.xy + box.zw, valid.xy + valid.zw);
     vec2 inset = 0.5 * min(hi - lo, valid.zw / ambient.zw);
-    vec2 unit = (clamp(source, lo + inset, hi - inset) - valid.xy) / valid.zw;
-    vec2 uv = (ambient.xy + unit * ambient.zw) * texel;
-    vec3 light = texture(backdrop, vec2(uv.x, 1.0 - uv.y)).rgb;
+    vec3 light;
+    if (sealRadius > 0.0) {
+        vec2 unit = (clamp(source, lo + inset, hi - inset) - valid.xy) / valid.zw;
+        vec2 uv = (ambient.xy + unit * ambient.zw) * texel;
+        light = texture(backdrop, vec2(uv.x, 1.0 - uv.y)).rgb;
+    } else {
+        // 棱镜微色散：在 1/2 分辨率模糊底图上拉出肉眼可见的暖/冷弧边折射。
+        float spread = 2.8 * edge * edge;
+        vec2 sR = clamp(source - normal * spread, lo + inset, hi - inset);
+        vec2 sG = clamp(source, lo + inset, hi - inset);
+        vec2 sB = clamp(source + normal * spread, lo + inset, hi - inset);
+        vec2 uvR = (ambient.xy + ((sR - valid.xy) / valid.zw) * ambient.zw) * texel;
+        vec2 uvG = (ambient.xy + ((sG - valid.xy) / valid.zw) * ambient.zw) * texel;
+        vec2 uvB = (ambient.xy + ((sB - valid.xy) / valid.zw) * ambient.zw) * texel;
+        light = vec3(
+            texture(backdrop, vec2(uvR.x, 1.0 - uvR.y)).r,
+            texture(backdrop, vec2(uvG.x, 1.0 - uvG.y)).g,
+            texture(backdrop, vec2(uvB.x, 1.0 - uvB.y)).b
+        );
+        // 曲面菲涅尔亮边 + 顶栏下沿环境溢光（按 HDR 参考白归一化）。
+        float rimLine = (1.0 - smoothstep(0.0, 1.85, distanceToRim)) * smoothstep(-0.3, 0.85, distanceToRim);
+        float topCatch = clamp(-normal.y * 0.65 + abs(normal.x) * 0.28 + 0.32, 0.14, 1.0);
+        float bottomCatch = clamp(normal.y * 0.60 + 0.12, 0.0, 0.72);
+        light += vec3(white) * (0.30 * rimLine * topCatch + 0.11 * edge * edge * topCatch);
+        if (capHalfPixel > 0.0 && p.y > 0.0) {
+            vec2 sSpill = clamp(vec2(pixel.x, box.y + box.w - 1.0), lo + inset, hi - inset);
+            vec2 uvSpill = (ambient.xy + ((sSpill - valid.xy) / valid.zw) * ambient.zw) * texel;
+            vec3 spill = texture(backdrop, vec2(uvSpill.x, 1.0 - uvSpill.y)).rgb;
+            light += (spill * 0.20 + vec3(white) * 0.10) * rimLine * bottomCatch;
+        }
+        float a = max(0.68 * edge, 0.82 * rimLine) * opacity * smoothstep(0.0, 1.15, distanceToRim);
+        if (blend > 0.0) a = mix(a, opacity * smoothstep(-capHalfPixel, capHalfPixel, distanceToRim), blend);
+        fragColor = vec4(light * a, a);
+        return;
+    }
 
-    // 4. 只叠加折射后的背景原色，避免在均匀暗底上画出固定的左上亮边。
-    float a = (sealRadius > 0.0 ? 1.0 : 0.62 * edge) * opacity * smoothstep(0.0, 1.15, distanceToRim);
+    // 4. 输入状态印章保留原有合成透明度。
+    float a = opacity * smoothstep(0.0, 1.15, distanceToRim);
     // 在整数遮罩开始前完成覆盖，让模糊与原画按真实圆弧平滑交接。
     if (blend > 0.0) a = mix(a, opacity * smoothstep(-capHalfPixel, capHalfPixel, distanceToRim), blend);
     fragColor = vec4(light * a, a);

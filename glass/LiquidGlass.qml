@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Shapes
 import "state" as Ambient
 import "palette" as Palette
 
@@ -40,6 +41,12 @@ Rectangle {
     property Item texture: null
     // 本段相对于纹理左上角的坐标，单位为逻辑像素
     property point sampleOrigin: Qt.point(x, y)
+    // 可选的卡片边界指针追光：仅当宿主提供 revealHost 时按需加载，默认零开销。
+    property Item revealHost: null
+    property point revealPoint: Qt.point(-10000, -10000)
+    property bool revealActive: false
+    property color revealColor: "white"
+    property real revealRadius: 132
     // 壁纸回退时与顶栏的 4 像素折射带一致，小图标按高度收窄
     readonly property real bevel: Math.min(0.19, 4 / Math.max(1, height))
 
@@ -112,6 +119,71 @@ Rectangle {
             property vector4d rim: Qt.vector4d(glass.texture?.width ?? 1, glass.texture?.height ?? 1,
                 glass.radius, glass.bevel * height)
             fragmentShader: Qt.resolvedUrl("liquid.frag.qsb")
+        }
+    }
+    Loader {
+        anchors.fill: parent
+        enabled: false
+        z: 5
+        active: !!glass.revealHost && glass.width > 0 && glass.height > 0 && GraphicsInfo.api !== GraphicsInfo.Software
+        sourceComponent: Shape {
+            id: rimReveal
+            preferredRendererType: Shape.CurveRenderer
+            readonly property point local: glass.revealHost
+                ? glass.revealHost.mapToItem(glass, glass.revealPoint.x, glass.revealPoint.y)
+                : Qt.point(-10000, -10000)
+            readonly property bool near: glass.revealActive
+                && local.x >= -glass.revealRadius && local.x <= glass.width + glass.revealRadius
+                && local.y >= -glass.revealRadius && local.y <= glass.height + glass.revealRadius
+            visible: opacity > 0.005
+            opacity: near ? 1 : 0
+            Behavior on opacity {
+                NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+            }
+            ShapePath {
+                strokeWidth: -1
+                fillGradient: RadialGradient {
+                    centerX: rimReveal.local.x
+                    centerY: rimReveal.local.y
+                    focalX: rimReveal.local.x
+                    focalY: rimReveal.local.y
+                    centerRadius: glass.revealRadius * 1.1
+                    GradientStop { position: 0; color: Qt.alpha(glass.revealColor, 0.14) }
+                    GradientStop { position: 0.55; color: Qt.alpha(glass.revealColor, 0.04) }
+                    GradientStop { position: 1; color: "transparent" }
+                }
+                PathRectangle {
+                    x: 0; y: 0
+                    width: glass.width; height: glass.height
+                    radius: glass.radius
+                }
+            }
+            ShapePath {
+                strokeWidth: -1
+                fillRule: ShapePath.OddEvenFill
+                fillGradient: RadialGradient {
+                    centerX: rimReveal.local.x
+                    centerY: rimReveal.local.y
+                    focalX: rimReveal.local.x
+                    focalY: rimReveal.local.y
+                    centerRadius: glass.revealRadius
+                    GradientStop { position: 0; color: Qt.alpha(glass.revealColor, 0.86) }
+                    GradientStop { position: 0.36; color: Qt.alpha(glass.revealColor, 0.36) }
+                    GradientStop { position: 0.75; color: Qt.alpha(glass.revealColor, 0.08) }
+                    GradientStop { position: 1; color: "transparent" }
+                }
+                PathRectangle {
+                    x: 0; y: 0
+                    width: glass.width; height: glass.height
+                    radius: glass.radius
+                }
+                PathRectangle {
+                    x: 1.6; y: 1.6
+                    width: Math.max(0, glass.width - 3.2)
+                    height: Math.max(0, glass.height - 3.2)
+                    radius: Math.max(0, glass.radius - 1.6)
+                }
+            }
         }
     }
 }

@@ -37,6 +37,8 @@ uniform vec3 accent;
 uniform vec4 imeEars;
 // (streakProg, blinkScale, beadSquash, miniLife)
 uniform vec4 imeFx;
+// (beadY, beadVel)；beadY<=0 时回退到行中心静态位置。
+uniform vec2 imeBead;
 
 /**
  * 识别流光选中条的底色和左侧标记，两者与白字混合后仍保留相近的通道差比例。
@@ -146,22 +148,12 @@ float candidateCenter(float y) {
 }
 
 /**
- * 在选中行左侧绘制嘿咻滚珠与快打迷你分身，用平直高亮条替代旧绿色竖线。
- * @param ink 当前选中条的原始像素
- * @param pixel 相对候选窗玻璃左上角的逻辑坐标
- * @return 带嘿咻滚珠的选中条颜色，不侵占 x>=20 的候选序号区域
+ * 绘制 7px 嘿咻滚珠与快打迷你分身，支持横向打字压扁与纵向切行拉伸。
  */
-vec4 drawCandidateMark(vec4 ink, vec2 pixel) {
-    // 1. 抹平 highlight.png 内烘焙的旧竖条，保留均匀壁纸色选中底块。
-    vec4 resting = candidateSelection(ink, 0.0);
+vec4 drawBead(vec4 outCol, vec2 pixel, float cy, float squash, float vel, float miniLife) {
     float cx = 12.5;
-    float cy = candidateCenter(pixel.y);
-    if (pixel.x < 4.5 || pixel.x > 19.5 || abs(pixel.y - cy) > 14.0) return resting;
-
-    vec4 outCol = resting;
-    // 2. 连续快打时从左上弧线弹出一颗迷你分身气泡。
-    if (imeFx.w > 0.01) {
-        float arc = sin(3.14159265 * imeFx.w);
+    if (miniLife > 0.01) {
+        float arc = sin(3.14159265 * miniLife);
         float miniR = 1.85 * clamp(arc * 1.15, 0.0, 1.15);
         vec2 miniC = vec2(cx - 2.8 - 1.6 * arc, cy - 6.2 * arc);
         float dm = length(pixel - miniC);
@@ -173,9 +165,8 @@ vec4 drawCandidateMark(vec4 ink, vec2 pixel) {
         outCol = coreSrc + outCol * (1.0 - coreSrc.a);
     }
 
-    // 3. 主嘿咻滚珠（7px）：体积守恒弹性压扁/拉伸 + 壁纸色柔晕 + 白边 + 左上小高光。
-    float sx = clamp(1.0 + imeFx.z * 0.14, 0.74, 1.32);
-    float sy = clamp(1.0 / sx, 0.76, 1.38);
+    float sx = clamp((1.0 + squash * 0.14) / (1.0 + abs(vel) * 0.65), 0.64, 1.32);
+    float sy = clamp(1.0 / sx, 0.76, 1.62);
     vec2 q = (pixel - vec2(cx, cy)) / vec2(sx, sy);
     float d = length(q);
     float rCore = 3.25;
@@ -196,6 +187,22 @@ vec4 drawCandidateMark(vec4 ink, vec2 pixel) {
     vec4 glintSrc = vec4(vec3(glintA), glintA);
     outCol = glintSrc + outCol * (1.0 - glintSrc.a);
     return outCol;
+}
+
+/**
+ * 在选中行左侧绘制嘿咻滚珠与快打迷你分身，用平直高亮条替代旧绿色竖线。
+ * @param ink 当前选中条的原始像素
+ * @param pixel 相对候选窗玻璃左上角的逻辑坐标
+ * @return 带嘿咻滚珠的选中条颜色，不侵占 x>=20 的候选序号区域
+ */
+vec4 drawCandidateMark(vec4 ink, vec2 pixel) {
+    // 1. 抹平 highlight.png 内烘焙的旧竖条，保留均匀壁纸色选中底块。
+    vec4 resting = candidateSelection(ink, 0.0);
+    // 2. 宿主提供行位置时，滚珠改在 overlayCandidateFx 中跨行滑动绘制。
+    if (imeBead.x > 0.0) return resting;
+    float cy = candidateCenter(pixel.y);
+    if (pixel.x < 4.5 || pixel.x > 19.5 || abs(pixel.y - cy) > 14.0) return resting;
+    return drawBead(resting, pixel, cy, imeFx.z, 0.0, imeFx.w);
 }
 
 /**
@@ -258,17 +265,27 @@ vec4 labelTint(vec4 box) {
  * @return 匹配浅字时返回背景预乘颜色和笔画覆盖率，负覆盖率表示沿用一般图标规则
  */
 vec4 panelStroke(vec2 pixel, vec4 ink) {
-    // 1. 两侧各向内留六个逻辑像素，避开圆角和紧邻胶囊的内容。
+    // 1. 仅对有留白边距的宽胶囊（标题、时钟等）分离底色；圆形图标按钮（如启动器）直接走通用路径。
+    //    上下圆角区按圆弧弦长动态内收取样点，避免取到圆角外透明区把胶囊上下沿误反色成深带。
     for (int i = 0; i < sectionCount; ++i) {
         vec4 section = sections[i];
         if (pixel.x >= section.x) continue;
-        if (section.z - section.y < 18.0) break;
-        vec2 x = (section.yz + vec2(6.0, -6.0) - windowBox.x) / windowBox.z;
+        float halfH = max(1.0, extent.y * 0.5);
+        float dy = clamp(abs(pixel.y - section.w), 0.0, halfH - 1.0);
+        float capInset = halfH - sqrt(max(0.0, halfH * halfH - dy * dy));
+        float inset = max(6.0, capInset + 3.0);
+        if (section.z - section.y < max(extent.y + 16.0, 2.0 * inset + 4.0)) break;
+        vec2 x = (section.yz + vec2(inset, -inset) - windowBox.x) / windowBox.z;
         vec4 left = textureLod(sampler, vec2(x.x, texcoord0.y), 0.0);
         vec4 right = textureLod(sampler, vec2(x.y, texcoord0.y), 0.0);
         vec4 base = left.a < right.a ? left : right;
-        // 2. 只有能由同一层浅字解释的像素才分离。应用图标和带颜色的标记保持原来的处理。
-        if (base.a < 0.01 || base.a >= 0.96 || ink.a < base.a) break;
+        // 2. 只有能由同一层浅字解释的像素才分离。胶囊最外圈同色抗锯齿边缘直接保留原底色。
+        if (base.a < 0.01 || base.a >= 0.96) break;
+        if (ink.a < base.a) {
+            if (length(ink.rgb * base.a - base.rgb * ink.a) <= 0.06 * base.a)
+                return vec4(base.rgb, 0.0);
+            break;
+        }
         float stroke = (ink.a - base.a) / (1.0 - base.a);
         vec3 residual = ink.rgb - base.rgb * (1.0 - stroke);
         float tolerance = 2.0 / 255.0;
@@ -376,14 +393,17 @@ vec4 adapt(vec4 ink, vec2 pixel) {
             under += textureLod(backdrop, start + vec2((float(j) + 0.5) * span / 5.0, 0.0), 0.0).rgb;
         }
         under *= 0.2;
-        // 含未读染色等较强底色的胶囊，按整段留白均色合并底色再判黑白字。
-        if (section.z - section.y >= 18.0) {
+        // 含未读染色等有色底色的宽胶囊，按整段留白均色合并底色再判黑白字；跳过圆形图标按钮与中性白图标。
+        if (section.z - section.y >= extent.y + 16.0) {
             float midY = 1.0 - (section.w - windowBox.y) / windowBox.w;
             vec2 sx = (section.yz + vec2(6.0, -6.0) - windowBox.x) / windowBox.z;
             vec4 left = textureLod(sampler, vec2(sx.x, midY), 0.0);
             vec4 right = textureLod(sampler, vec2(sx.y, midY), 0.0);
             vec4 secBase = left.a < right.a ? left : right;
-            if (abs(left.a - right.a) < 0.08 && secBase.a >= 0.25 && secBase.a < 0.96)
+            float secPeak = max(secBase.r, max(secBase.g, secBase.b));
+            float secFloor = min(secBase.r, min(secBase.g, secBase.b));
+            if (abs(left.a - right.a) < 0.08 && secBase.a >= 0.25 && secBase.a < 0.96
+                && (secPeak - secFloor) > 0.04 * secBase.a)
                 under = under * (1.0 - secBase.a) + referenceWhite * secBase.rgb;
         }
         break;
@@ -488,6 +508,11 @@ float smin(float a, float b, float k) {
 vec4 overlayCandidateFx(vec4 adaptedInk, vec2 pixel) {
     if (inputBase <= 0.0 || !any(greaterThan(accent, vec3(0.0)))) return adaptedInk;
     vec4 outCol = adaptedInk;
+
+    // 0. 跨行弹性滑动的嘿咻滚珠（仅在宿主发布行位置时激活）。
+    if (imeBead.x > 0.0 && pixel.x >= 4.5 && pixel.x <= 20.5 && abs(pixel.y - imeBead.x) <= 18.0) {
+        outCol = drawBead(outCol, pixel, imeBead.x, imeFx.z, imeBead.y, imeFx.w);
+    }
 
     // 1. 右上液态玻璃猫耳（完全落在顶部 16px ShadowMargin 内）。
     if (imeEars.x > 0.01 && pixel.y >= -16.0 && pixel.y < 0.5

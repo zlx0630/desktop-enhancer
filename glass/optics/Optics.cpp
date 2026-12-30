@@ -237,6 +237,7 @@ class Optics final : public OffscreenEffect {
     Q_PROPERTY(qulonglong pageFullPixels READ pageFullPixels)
     Q_PROPERTY(qulonglong popupMotionDraws READ popupMotionDraws)
     Q_PROPERTY(qulonglong popupExitDraws READ popupExitDraws)
+    Q_PROPERTY(qulonglong portalDrawCount READ portalDrawCount)
 
     // 标题和任务组只需横向边界，托盘内的应用和系统符号可以交错排列。
     QHash<QString, QVector4D> panelIcons;
@@ -294,6 +295,16 @@ class Optics final : public OffscreenEffect {
         float radius;
     };
     QHash<EffectWindow *, PopupMask> popupMasks;
+    struct PortalSide {
+        Rect rect;
+        float side = 0;
+        QVector3D tint;
+        WindowEdges::Clock::time_point started;
+    };
+    QHash<EffectWindow *, LogicalOutput *> windowOutputs;
+    QHash<LogicalOutput *, PortalSide> portals;
+    WindowEdges::Clock::time_point lastPortalAt{};
+    quint64 portalDraws = 0;
     quint64 expanding = 0;
     quint64 collapsing = 0;
     Frame *current = nullptr;
@@ -351,13 +362,29 @@ public:
         // 3. 定向接收 Fcitx 模式。流光落定后只需一次定时唤醒，启动退出动画。
         session.connect(QStringLiteral("org.fcitx.Fcitx5"), QStringLiteral("/DesktopEnhancer"),
             QStringLiteral("org.desktopenhancer.Desktop.Optics"), QStringLiteral("ModeHint"), this, SLOT(modeHint(uint)));
+        session.connect(QStringLiteral("org.fcitx.Fcitx5"), QStringLiteral("/DesktopEnhancer"),
+            QStringLiteral("org.desktopenhancer.Desktop.Optics"), QStringLiteral("CandidateRow"), this, SLOT(candidateRow(int,int)));
         sealExit.setSingleShot(true);
         sealExit.setTimerType(Qt::PreciseTimer);
         connect(&sealExit, &QTimer::timeout, this, &Optics::repaintHint);
         connect(effects, &EffectsHandler::windowDeleted, this, [this](EffectWindow *w) {
             popupMasks.remove(w);
             textDamage.remove(w);
+            windowOutputs.remove(w);
+            if (w == candidateWindow) {
+                candidateWindow = nullptr;
+                ime->reset();
+            }
         });
+        connect(effects, &EffectsHandler::windowAdded, this, &Optics::observePortal);
+        connect(effects, &EffectsHandler::screenRemoved, this, [this](LogicalOutput *output) {
+            portals.remove(output);
+            for (auto it = windowOutputs.begin(); it != windowOutputs.end();) {
+                if (it.value() == output) it = windowOutputs.erase(it);
+                else ++it;
+            }
+        });
+        for (auto *w : effects->stackingOrder()) observePortal(w);
         // 4. 热加载时重绘一次，让静止的顶栏也能接入折射。
         effects->addRepaintFull();
     }
@@ -402,6 +429,7 @@ public:
     quint64 pageFullPixels() const { return fullPixels; }
     quint64 popupMotionDraws() const { return expanding; }
     quint64 popupExitDraws() const { return collapsing; }
+    quint64 portalDrawCount() const { return portalDraws; }
     quint64 trayLinkDraws() const { return linkedDraws; }
     /**
      * @return 所有屏幕合并相邻槽位后的托盘保护区域总数，用于确认重载后面板和特效已同步
@@ -491,6 +519,7 @@ public:
 
         // 4. 没有更高层窗口时在屏幕合成末尾提交，前台窗口整帧未重绘也能显示。
         if (!sliding) flushEdges(target, view);
+        if (normal && screen && !portals.isEmpty()) paintPortal(target, view, screen);
         return true;
     }
 
@@ -541,6 +570,13 @@ public:
         if (!current || current->window != window || !eligible(target, window, mask, data))
             return effects->drawWindow(target, view, window, mask, damage, data);
         Frame &frame = *current;
+        if (frame.candidate && !frame.seal.mode && frame.bounds.height() >= 60) {
+            const float speed = std::max(0.25f, float(animationTime(std::chrono::milliseconds(100)).count()) / 100.0f);
+            if (animationTime(std::chrono::milliseconds(100)).count() > 1) {
+                const float t = std::clamp(float(imeClock.elapsed()) / (105.0f * speed), 0.0f, 1.0f);
+                data.multiplyOpacity(1.0f - std::pow(1.0f - t, 5.0f));
+            }
+        }
         const bool sampled = paintLens(frame, target, view, window->opacity() * data.opacity());
         frame.window = nullptr;
         if (!sampled)
@@ -578,6 +614,7 @@ public:
             ++sealDraws;
             stamp->setUniform("sealShape", QVector4D(seal.mode, seal.ear, seal.radius, seal.opacity));
             stamp->setUniform("sealLight", QVector2D(seal.sweep, seal.power));
+            stamp->setUniform("sealScale", seal.scale);
             stamp->setUniform("letters", 6);
             glActiveTexture(GL_TEXTURE6);
             letters->bind();
@@ -701,12 +738,14 @@ private:
             && window->windowClass().startsWith(QLatin1String("plasmashell ")) ? 1 : 0);
         ink->setUniform("solidSelections", frame.solidSelections ? 1 : 0);
         ink->setUniform("inputBase", frame.candidate ? 0.61f : 0.0f);
-        // 2. 只让多行候选窗推进打字动效。
+        // 2. 只让多行候选窗推进打字动效与入场淡入。
         QVector4D imeEars(0, 0, 0, 0);
         QVector4D imeFx(2, 1, 0, 0);
+        QVector2D imeBead(-1, 0);
         if (frame.candidate && !accent.isNull()) {
             const auto motion = ime->frame(imeClock.elapsed(), animationTime(std::chrono::milliseconds(100)).count(),
                                            frame.bounds.width(), frame.bounds.height());
+            imeBead = QVector2D(motion.bead_y, motion.bead_vel);
             if (motion.repaint) {
                 // 猫耳在玻璃上沿之外，重绘范围需包含候选窗的阴影留白。
                 effects->addRepaint(window->frameGeometry().rounded());
@@ -716,7 +755,127 @@ private:
         }
         ink->setUniform("imeEars", imeEars);
         ink->setUniform("imeFx", imeFx);
+        ink->setUniform("imeBead", imeBead);
         ink->setUniform("sampler", 0);
+    }
+
+    void observePortal(EffectWindow *w) {
+        if (!w || w->isDeleted() || !w->isNormalWindow() || w->isDock() || w->isDesktop() || w->isPopupWindow()) return;
+        windowOutputs.insert(w, w->screen());
+        connect(w, &EffectWindow::windowFrameGeometryChanged, this, [this, w] {
+            if (w->isDeleted()) return;
+            LogicalOutput *prev = windowOutputs.value(w, nullptr);
+            LogicalOutput *next = w->screen();
+            windowOutputs.insert(w, next);
+            if (!prev || !next || prev == next) return;
+            if (w != effects->activeWindow() || !w->isVisible() || w->isMinimized() || effects->isScreenLocked()) return;
+            triggerPortal(prev, next, w->frameGeometry().rounded());
+        });
+    }
+
+    void triggerPortal(LogicalOutput *from, LogicalOutput *to, const Rect &winGeo) {
+        const auto now = WindowEdges::Clock::now();
+        // 与 screenpass 保持一致的 300ms 冷却防抖，避免贴边晃动反复触发双屏光缝重绘。
+        if (lastPortalAt.time_since_epoch().count() > 0
+            && std::chrono::duration_cast<std::chrono::milliseconds>(now - lastPortalAt).count() < 300) {
+            return;
+        }
+        const Rect a = from->geometry();
+        const Rect b = to->geometry();
+        const int thick = 28;
+        const QVector3D tint = accents.value(to->name(), QVector3D(0.49f, 0.78f, 1.0f));
+
+        const int overlapTop = std::max(a.top(), b.top());
+        const int overlapBottom = std::min(a.bottom(), b.bottom());
+        if (overlapBottom - overlapTop >= 80 && (std::abs(a.right() - b.left()) <= 2 || std::abs(b.right() - a.left()) <= 2)) {
+            const int span = std::clamp(int(winGeo.height() * 0.92), 220, overlapBottom - overlapTop);
+            const int y = std::clamp(int(winGeo.y() + winGeo.height() / 2) - span / 2, overlapTop, overlapBottom - span);
+            const bool rightExit = std::abs(a.right() - b.left()) <= 2;
+            const Rect fromRect(rightExit ? a.right() - thick : a.left(), y, thick, span);
+            const Rect toRect(rightExit ? b.left() : b.right() - thick, y, thick, span);
+            lastPortalAt = now;
+            portals.insert(from, {fromRect, rightExit ? 1.0f : -1.0f, tint, now});
+            portals.insert(to, {toRect, rightExit ? -1.0f : 1.0f, tint, now});
+            effects->addRepaint(fromRect);
+            effects->addRepaint(toRect);
+            return;
+        }
+        const int overlapLeft = std::max(a.left(), b.left());
+        const int overlapRight = std::min(a.right(), b.right());
+        if (overlapRight - overlapLeft >= 80 && (std::abs(a.bottom() - b.top()) <= 2 || std::abs(b.bottom() - a.top()) <= 2)) {
+            const int span = std::clamp(int(winGeo.width() * 0.92), 220, overlapRight - overlapLeft);
+            const int x = std::clamp(int(winGeo.x() + winGeo.width() / 2) - span / 2, overlapLeft, overlapRight - span);
+            const bool bottomExit = std::abs(a.bottom() - b.top()) <= 2;
+            const Rect fromRect(x, bottomExit ? a.bottom() - thick : a.top(), span, thick);
+            const Rect toRect(x, bottomExit ? b.top() : b.bottom() - thick, span, thick);
+            lastPortalAt = now;
+            portals.insert(from, {fromRect, bottomExit ? 2.0f : -2.0f, tint, now});
+            portals.insert(to, {toRect, bottomExit ? -2.0f : 2.0f, tint, now});
+            effects->addRepaint(fromRect);
+            effects->addRepaint(toRect);
+        }
+    }
+
+    void paintPortal(const RenderTarget &target, const RenderViewport &view, LogicalOutput *screen) {
+        auto it = portals.find(screen);
+        if (it == portals.end()) return;
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            WindowEdges::Clock::now() - it->started).count();
+        constexpr float duration = 420.0f;
+        if (elapsed >= duration) {
+            const Rect stale = it->rect;
+            portals.erase(it);
+            effects->addRepaint(stale);
+            return;
+        }
+        const Rect rect = it->rect;
+        const float side = it->side;
+        const QVector3D tint = it->tint;
+        const float t = float(elapsed) / duration;
+        const float intensity = t < 0.22f ? (t / 0.22f) : std::pow(1.0f - (t - 0.22f) / 0.78f, 1.35f);
+
+        if (!contour) {
+            contour = ShaderManager::instance()->generateShaderFromFile(ShaderTrait::MapTexture,
+                shaderRoot() + QStringLiteral("lens.vert"), shaderRoot() + QStringLiteral("edges.frag"));
+            if (!contour) {
+                contourFailed = true;
+                portals.erase(it);
+                return;
+            }
+        }
+        auto *vbo = GLVertexBuffer::streamingBuffer();
+        vbo->reset();
+        vbo->setAttribLayout(std::span(GLVertexBuffer::GLVertex2DLayout), sizeof(GLVertex2D));
+        auto vertices = vbo->map<GLVertex2D>(6);
+        if (!vertices) return;
+        const Rect scaled = rect.scaled(view.scale()).rounded();
+        int index = 0;
+        for (const auto &p : {QPoint(0,0), QPoint(1,0), QPoint(0,1), QPoint(0,1), QPoint(1,0), QPoint(1,1)}) {
+            (*vertices)[index++] = GLVertex2D{
+                QVector2D(scaled.x() + p.x() * scaled.width(), scaled.y() + p.y() * scaled.height()),
+                QVector2D(p.x() * rect.width(), p.y() * rect.height())};
+        }
+        vbo->unmap();
+
+        ShaderBinder bind(contour.get());
+        const auto &colors = target.colorDescription();
+        const double white = colors->transferFunction().whiteNitsToEncoded(colors->referenceLuminance());
+        contour->setUniform("projection", view.projectionMatrix());
+        contour->setUniform("white", white > 0 && white < 1 ? float(white) : 1.f);
+        contour->setUniform("nearPage", QVector4D(tint.x(), tint.y(), tint.z(), 1.0f));
+        contour->setUniform("farPage", QVector4D(0, 0, 0, 0));
+        contour->setUniform("top", QVector4D(0, 0, 0, 0));
+        contour->setUniform("turn", 0.0f);
+        contour->setUniform("portal", QVector4D(side, intensity, t, 0.0f));
+        contour->setUniform("box", QVector4D(rect.x(), rect.y(), rect.width(), rect.height()));
+        vbo->bindArrays();
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        vbo->draw(GL_TRIANGLES, 0, 6);
+        glDisable(GL_BLEND);
+        vbo->unbindArrays();
+        ++portalDraws;
+        effects->addRepaint(rect);
     }
 
     // 窗口可能先于首份布局出现。收到新范围后仅重绘该窗口，关闭时清掉记录。
@@ -752,6 +911,15 @@ private Q_SLOTS:
         if (!sealMode) return;
         sealClock.start();
         if (animationTime(std::chrono::milliseconds(100)).count() > 1) sealExit.start(493);
+        repaintHint();
+    }
+
+    /**
+     * @param row Fcitx 高亮候选行索引（含顶部预编辑行偏移，无候选时为 -1）
+     * @param total 候选窗总行数
+     */
+    void candidateRow(int row, int total) {
+        ime->set_row(imeClock.elapsed(), animationTime(std::chrono::milliseconds(100)).count(), row, total);
         repaintHint();
     }
 
@@ -1054,6 +1222,7 @@ void Optics::paintEdges(const RenderTarget &target, const RenderViewport &view, 
     contour->setUniform("nearPage", edgePass.pages[0]);
     contour->setUniform("farPage", edgePass.pages[1]);
     contour->setUniform("turn", edgePass.turn);
+    contour->setUniform("portal", QVector4D(0, 0, 0, 0));
     vbo->bindArrays();
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
@@ -1259,6 +1428,9 @@ bool Optics::paintLens(Frame &frame, const RenderTarget &target, const RenderVie
     shader->setUniform("backdrop", 0);
     shader->setUniform("texel", QVector2D(1.0f / size.width(), 1.0f / size.height()));
     shader->setUniform("opacity", opacity * (frame.seal.mode ? frame.seal.opacity : 1.0f));
+    const auto &colors = target.colorDescription();
+    const double white = colors->transferFunction().whiteNitsToEncoded(colors->referenceLuminance());
+    shader->setUniform("white", white > 0 && white < 1 ? float(white) : 1.f);
     // 候选窗紧贴文字，折射位移从最多 3.2 收到 2.6 个逻辑像素。
     const float popupWidth = frame.candidate ? 6.5f : 8.0f;
     shader->setUniform("refractionWidth", panel ? 5.0f : popupWidth);
