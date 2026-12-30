@@ -70,5 +70,14 @@ Item {
             popup.item.visible = false
             tryCompare(popup, "item", null)
         }
+        function test_accentContrast() {
+            popup.toggle()
+            tryCompare(popup, "opened", true)
+            const center = findChild(popup.item.mainItem, "messages").parent
+            compare(center.contrastInk("#d8f2e8"), Qt.color("#060606"))
+            compare(center.contrastInk("#1c324f"), Qt.color("white"))
+            popup.toggle()
+            tryCompare(popup, "item", null)
+        }
     }
 }

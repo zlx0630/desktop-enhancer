@@ -61,14 +61,14 @@ test("新窗口等待本屏坐标，按图标中心等比展开，结束后释�
     w.iconGeometry = icon;
     tick(w, 16);
     const opening = calls.at(-1);
-    assert.equal(opening.duration, 240);
+    assert.equal(opening.duration, 175);
     assert.equal(opening.keepAlive, false);
     const part = type => opening.animations.find(a => a.type === type);
     assert.equal(part(Effect.Scale).from, 0.05);
     assert.equal(part(Effect.Translation).from.value1, 370);
     assert.equal(part(Effect.Translation).from.value2, -305);
     assert.equal(part(Effect.Opacity).to, 1);
-    tick(w, 240);
+    tick(w, 175);
     assert.equal(w.data.size, 0);
     assert.equal(w.minimizedChanged.count() + w.windowStartUserMovedResized.count(), 0);
 });
@@ -81,7 +81,7 @@ test("另一屏的旧坐标不会触发飞入，超时原位展开并跟随系�
     effects.windowAdded.emit(w);
     tick(w, 55);
     assert.equal(calls.length, 2);
-    assert.equal(calls[1].duration, 330);
+    assert.equal(calls[1].duration, 270);
     assert.equal(calls[1].animations.length, 2);
     assert.equal(calls[1].animations[0].from, 0.95);
 });
@@ -93,9 +93,9 @@ test("关闭独立于任务图标，窗口快照只保留到淡出结束", () =>
     delete w.iconGeometry;
     effects.windowClosed.emit(w);
     assert.equal(calls[0].keepAlive, true);
-    assert.equal(calls[0].duration, 145);
+    assert.equal(calls[0].duration, 125);
     assert.deepEqual(Array.from(calls[0].animations, a => a.to), [0.945, 0]);
-    tick(w, 145);
+    tick(w, 125);
     assert.equal(w.data.size, 0);
 });
 
@@ -152,7 +152,7 @@ test("对话框不借用父窗口图标，普通激活不重复触发启动", ()
     effects.windowAdded.emit(w);
     assert.equal(calls.length, 1);
     assert.equal(calls[0].animations.length, 2);
-    tick(w, 165);
+    tick(w, 135);
     assert.equal(w.data.size, 0);
     assert.equal(w.minimizedChanged.count(), 0);
     assert.equal(effects.windowActivated, undefined);

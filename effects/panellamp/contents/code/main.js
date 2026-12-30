@@ -151,11 +151,11 @@ function transitionDuration(frame, icon, edge) {
     const repeated = lastTransition > 0 && now >= lastTransition && now - lastTransition < 400;
     lastTransition = now;
 
-    // 2. 连点时缩短起步时间并减半距离增量，远端图标也能在 160 毫秒内走完原路径。
+    // 2. 连点时缩短起步时间并减半距离增量，节拍与 appflow 保持一致。
     const dx = frame.x + frame.width / 2 - (icon.x + icon.width / 2);
     const distance = Math.hypot(dx, frame.y + frame.height - edge);
-    if (repeated) return animationTime(Math.min(160, 140 + Math.round(distance * 0.02)));
-    return animationTime(Math.min(250, 200 + Math.round(distance * 0.04)));
+    if (repeated) return animationTime(Math.min(150, 125 + Math.round(distance * 0.018)));
+    return animationTime(Math.min(210, 170 + Math.round(distance * 0.032)));
 }
 
 /**

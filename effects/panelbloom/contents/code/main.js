@@ -52,14 +52,14 @@ function play(w, state, from) {
     const dx = state.anchor.x - frame.x - frame.width / 2;
     const dy = state.anchor.y - frame.y - frame.height / 2;
     const to = state.closing ? 0 : 1;
-    state.duration = Math.max(1, Math.round(animationTime(state.closing ? 120 : 170) * Math.abs(to - from)));
+    state.duration = Math.max(1, Math.round(animationTime(state.closing ? 115 : 180) * Math.abs(to - from)));
     state.started = Date.now();
 
     // 2. 仅在变形时保留弹窗的背景模糊，关闭时由合成器暂存最后一帧。
     w.setData(Effect.WindowForceBlurRole, true);
     state.ids = animate({
         window: w, duration: state.duration, keepAlive: state.closing,
-        curve: state.closing ? QEasingCurve.InOutCubic : QEasingCurve.OutCubic,
+        curve: state.closing ? QEasingCurve.InOutCubic : QEasingCurve.OutQuint,
         animations: [
             {type: Effect.Scale, from: 1 - shrink * (1 - from), to: 1 - shrink * (1 - to)},
             {type: Effect.Translation,
@@ -107,7 +107,7 @@ function openPopup(w) {
 function closePopup(w) {
     const state = popups.get(w);
     if (!state || state.closing) return;
-    // 1. 从打开的三次缓动曲线还原可见比例，再结束旧动画。
+    // 1. 从打开的五次缓动曲线还原可见比例，再结束旧动画。
     const t = state.ids ? Math.max(0, Math.min(1, (Date.now() - state.started) / state.duration)) : 1;
     stop(w);
 
@@ -116,7 +116,7 @@ function closePopup(w) {
             || effects.animationTimeFactor === 0 || !effect.grab(w, Effect.WindowClosedGrabRole, true) || t === 0) return;
     state.closing = true;
     popups.set(w, state);
-    play(w, state, 1 - (1 - t) ** 3);
+    play(w, state, 1 - (1 - t) ** 5);
 }
 
 /**

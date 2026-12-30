@@ -72,11 +72,11 @@ test("水平拖动向同侧微倾，反向沿当前帧改向，停住和松手�
     assert.equal(tilt.axis, 2);
     assert.equal(tilt.sourceAnchor, 2);
     assert.equal(tilt.targetAnchor, 2);
-    assert.equal(tilt.to, 0.95);
+    assert.equal(tilt.to, 1.3);
     t.move(180, 133);
-    assert.deepEqual(t.targets, [[2, -0.95, 75]]);
+    assert.deepEqual(t.targets, [[2, -1.3, 70]]);
     t.ended();
-    assert.equal(t.calls[2].from, -0.95);
+    assert.equal(t.calls[2].from, -1.3);
     assert.equal(t.calls[2].to, 0);
     t.ended();
     t.finish();
@@ -93,7 +93,7 @@ test("高回报率输入合并同向采样，放开时从当前角度回正，�
     assert.equal(t.calls.length, 2);
     assert.equal(t.targets.length, 2);
     t.finish();
-    assert.deepEqual(t.targets.at(-1), [2, 0, 115]);
+    assert.deepEqual(t.targets.at(-1), [2, 0, 95]);
     t.start();
     assert.deepEqual(t.cancelled, [1, 2]);
     assert.equal(t.calls[2].type, "scale");
@@ -147,9 +147,9 @@ test("全屏、最小化、缩放、小窗和关闭系统动画时跳过，动�
     t.w.geometry = {...t.w.geometry, width: 2560, height: 1600};
     t.start();
     t.move(275, 133);
-    assert.equal(t.calls[0].duration, 250);
-    assert.equal(t.calls[1].duration, 150);
-    assert.ok(t.calls[1].to > 0 && t.calls[1].to < 0.3);
+    assert.equal(t.calls[0].duration, 230);
+    assert.equal(t.calls[1].duration, 140);
+    assert.ok(t.calls[1].to >= 0.4 && t.calls[1].to <= 0.65);
 });
 
 test("锁屏、换桌面、拔屏、窗口消失或重配都会释放所有分量，后续结束信号不起效", () => {

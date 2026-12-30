@@ -91,8 +91,8 @@ function play(w, state, anchor) {
     w.setData(Effect.WindowForceBlurRole, true);
     state.ids = animate({
         window: w, animations, keepAlive: !opening,
-        duration: animationTime(anchor ? 240 : (opening ? 165 : 145)),
-        curve: opening ? QEasingCurve.OutCubic : QEasingCurve.InOutQuad
+        duration: animationTime(anchor ? 175 : (opening ? 135 : 125)),
+        curve: opening ? QEasingCurve.OutQuint : QEasingCurve.InOutQuad
     });
 }
 
@@ -103,9 +103,9 @@ function play(w, state, anchor) {
  */
 function openFrame(w, state) {
     const anchor = origin(w);
-    // 1. 顶栏异步布局，等待约 48 毫秒以内的坐标。超时或系统时钟回拨就原位展开。
+    // 1. 顶栏异步布局，等待约 36 毫秒以内的坐标。超时或系统时钟回拨就原位展开。
     const elapsed = Date.now() - state.started;
-    if (!anchor && elapsed >= 0 && elapsed < 48) {
+    if (!anchor && elapsed >= 0 && elapsed < 36) {
         state.ids = animate({window: w, type: Effect.Opacity, from: 0, to: 0, duration: 1, keepAlive: false});
         return;
     }

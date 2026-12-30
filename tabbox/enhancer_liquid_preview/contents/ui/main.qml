@@ -66,8 +66,8 @@ KWin.TabBoxSwitcher {
                     from: 0
                     to: 1
                     running: panel.motionDuration > 0
-                    duration: Math.round(panel.motionDuration * 1.5)
-                    easing.type: Easing.OutCubic
+                    duration: Math.round(panel.motionDuration * 1.8)
+                    easing.type: Easing.OutQuint
                 }
                 Kirigami.Theme.colorSet: Kirigami.Theme.Window
 
@@ -163,11 +163,11 @@ KWin.TabBoxSwitcher {
                                 color: selectionColor(1, Qt.alpha("#b7b7b7", 0.24))
                                 Behavior on leading {
                                     enabled: panel.motionDuration > 0 && Math.abs(selection.destination - selection.leading) <= panel.rowStep * 1.5
-                                    NumberAnimation { duration: panel.stepDuration; easing.type: Easing.OutCubic }
+                                    NumberAnimation { duration: panel.stepDuration; easing.type: Easing.OutQuint }
                                 }
                                 Behavior on trailing {
                                     enabled: panel.motionDuration > 0 && Math.abs(selection.destination - selection.trailing) <= panel.rowStep * 1.5
-                                    NumberAnimation { duration: panel.stepDuration; easing.type: Easing.OutQuad }
+                                    NumberAnimation { duration: Math.round(panel.stepDuration * 1.35); easing.type: Easing.OutCubic }
                                 }
                             }
 
@@ -227,6 +227,24 @@ KWin.TabBoxSwitcher {
                                         style: Text.Raised
                                         styleColor: "#8a071527"
                                         elide: Text.ElideMiddle
+                                    }
+
+                                    Rectangle {
+                                        visible: row.minimized
+                                        Layout.alignment: Qt.AlignVCenter
+                                        implicitWidth: minLabel.implicitWidth + 12
+                                        implicitHeight: 20
+                                        radius: 10
+                                        color: row.selected ? Qt.alpha(selection.selectionInk, 0.14) : "#22ffffff"
+                                        border.width: 1
+                                        border.color: row.selected ? Qt.alpha(selection.selectionInk, 0.24) : "#28ffffff"
+                                        Material.GlassText {
+                                            id: minLabel
+                                            anchors.centerIn: parent
+                                            text: qsTr("已最小化")
+                                            font.pixelSize: 11
+                                            color: row.selected ? selection.selectionInk : "#d4dce8"
+                                        }
                                     }
                                 }
                             }
@@ -300,6 +318,17 @@ KWin.TabBoxSwitcher {
                                 duration: panel.motionDuration
                                 easing.type: Easing.OutCubic
                             }
+                        }
+
+                        Rectangle {
+                            anchors.fill: preview
+                            anchors.margins: -1
+                            radius: 12
+                            color: "transparent"
+                            border.width: 1
+                            border.color: Qt.alpha("white", 0.22)
+                            visible: preview.active
+                            enabled: false
                         }
 
                         Kirigami.Icon {

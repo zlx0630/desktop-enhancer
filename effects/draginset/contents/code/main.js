@@ -45,7 +45,7 @@ function beginInset(w) {
     // 2. 只变换合成画面。记录指针相对窗口的初始偏移，以便辨认原生吸附产生的短距离跳变。
     const point = effects.cursorPos;
     const scale = set({window: w, type: Effect.Scale, from: 1, to: 1 - Math.min(0.018, 12 / side),
-        duration: animationTime(125), curve: QEasingCurve.InOutSine, keepAlive: false});
+        duration: animationTime(115), curve: QEasingCurve.OutCubic, keepAlive: false});
     motions.set(w, {scale, tilt: null, angle: 0, snap: null, remaining: 0, sampleInterval: Math.min(40, animationTime(45)),
         sampleX: point.x, sampled: Date.now(), x: frame.x, y: frame.y,
         grabX: point.x - frame.x, grabY: point.y - frame.y, width: frame.width, height: frame.height});
@@ -60,14 +60,14 @@ function beginInset(w) {
  */
 function lean(w, state, angle, from = 0) {
     // 1. 合成器从上一帧的实际角度改向，连续反向时不会先跳回零度。
-    const duration = animationTime(angle ? 75 : 115);
+    const duration = animationTime(angle ? 70 : 95);
     state.angle = angle;
     if (state.tilt && retarget(state.tilt, angle, duration)) return;
 
     // 2. 首次出现有效横向位移才旋转，竖直拖动不增加旋转重绘。
     state.tilt = angle || from ? animate({window: w, type: Effect.Rotation, axis: zAxis,
         sourceAnchor: Effect.Top, targetAnchor: Effect.Top, from, to: angle,
-        duration, curve: QEasingCurve.OutCubic, keepAlive: false}) : null;
+        duration, curve: angle ? QEasingCurve.OutCubic : QEasingCurve.OutQuint, keepAlive: false}) : null;
 }
 
 /**
@@ -116,7 +116,7 @@ function step(w, frame) {
     state.sampled = now;
     state.sampleX = point.x;
     const speed = travel / Math.max(14, Math.min(elapsed, 65));
-    const limit = Math.min(0.95, 680 / Math.max(frame.width, frame.height));
+    const limit = Math.max(0.65, Math.min(1.30, 960 / Math.max(frame.width, frame.height)));
     const angle = dx || dy || Math.abs(speed) < 0.09 ? 0 : limit * Math.max(-1, Math.min(1, speed / 1.15));
     if (angle || state.angle) lean(w, state, angle);
 }

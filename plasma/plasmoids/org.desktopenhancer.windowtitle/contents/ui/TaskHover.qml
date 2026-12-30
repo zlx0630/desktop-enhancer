@@ -59,7 +59,11 @@ Shape {
         property real emphasis: glow.selected ? 1 : 0
         Behavior on emphasis {
             enabled: glow.initialized && glow.marked && Kirigami.Units.shortDuration > 0
-            NumberAnimation { duration: Kirigami.Units.shortDuration; easing.type: Easing.OutCubic }
+            NumberAnimation {
+                duration: Math.round(Kirigami.Units.shortDuration * 1.25)
+                easing.type: glow.selected ? Easing.OutBack : Easing.OutCubic
+                easing.overshoot: 0.75
+            }
         }
         width: 3 + (glow.grouped ? 3 : 10) * emphasis
         height: 3

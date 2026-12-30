@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Effects
 import "../../../../../desktop-enhancer/glass" as Material
+import "../../../../../desktop-enhancer/glass/palette" as Palette
 import "core" as Core
 import org.kde.plasma.core as PlasmaCore
 import org.kde.kirigami as Kirigami
@@ -26,6 +27,12 @@ Item {
     property bool opened: false
     // 展开进度同时驱动宽度和淡入；右边缘固定，避免碰到任务图标。
     property real progress: opened ? 1 : 0
+    // 新消息展开时从右向左掠过一道壁纸色流光，动画结束后零开销。
+    property real arrivalSweep: 0
+    readonly property color sheenAccent: {
+        const base = Palette.Wallpaper.accent(Screen.name)
+        return base.a > 0 ? base : Kirigami.Theme.highlightColor
+    }
     // 沿用时钟两侧的胶囊边距，通知只向左展开。
     readonly property bool small: anchorItem ? anchorItem.width < 120 : true
     // 由本屏玻璃组件给出边距和可用空间，独立安装时沿用时钟宽度
@@ -78,8 +85,8 @@ Item {
         property bool reversing: false
         onTargetValueChanged: reversing = island.progress > 0 && island.progress < 1
         NumberAnimation {
-            duration: Math.round(Kirigami.Units.shortDuration * (resizing.reversing ? 0.75 : 1.5))
-            easing.type: Easing.InOutCubic
+            duration: Math.round(Kirigami.Units.shortDuration * (resizing.reversing ? 0.85 : 1.75))
+            easing.type: island.opened ? Easing.OutQuint : Easing.InOutCubic
         }
     }
     /**
@@ -116,6 +123,7 @@ Item {
         fade.stop()
         bodyText.opacity = 1
         if (replace && Kirigami.Units.shortDuration > 0) fade.start()
+        if ((!same || replace) && Kirigami.Units.shortDuration > 0) sweepAnim.restart()
         opened = true
         startReading()
     }
@@ -172,6 +180,52 @@ Item {
         to: 1
         duration: Kirigami.Units.shortDuration
         easing.type: Easing.OutCubic
+    }
+    SequentialAnimation {
+        id: sweepAnim
+        ScriptAction { script: island.arrivalSweep = 0 }
+        PauseAnimation { duration: 70 }
+        NumberAnimation {
+            target: island
+            property: "arrivalSweep"
+            from: 0
+            to: 1
+            duration: 420
+            easing.type: Easing.OutCubic
+        }
+    }
+    Item {
+        id: arrivalSheen
+        anchors.fill: parent
+        z: 10
+        enabled: false
+        visible: sweepAnim.running
+        clip: true
+        Rectangle {
+            width: Math.min(130, island.width * 0.50)
+            height: island.height
+            x: island.width - (island.width + width) * island.arrivalSweep
+            opacity: Math.sin(Math.PI * island.arrivalSweep) * 0.68
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: "transparent" }
+                GradientStop { position: 0.5; color: Qt.tint(island.sheenAccent, "#c4ffffff") }
+                GradientStop { position: 1; color: "transparent" }
+            }
+        }
+        Rectangle {
+            width: Math.min(130, island.width * 0.50)
+            height: 2
+            anchors.top: parent.top
+            x: island.width - (island.width + width) * island.arrivalSweep
+            opacity: Math.sin(Math.PI * island.arrivalSweep) * 0.95
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: "transparent" }
+                GradientStop { position: 0.5; color: Qt.tint(island.sheenAccent, "#e0ffffff") }
+                GradientStop { position: 1; color: "transparent" }
+            }
+        }
     }
     Timer { id: timeout; interval: island.displayTime; onTriggered: island.dismiss() }
     SequentialAnimation {

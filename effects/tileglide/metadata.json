@@ -1,0 +1,16 @@
+{
+    "KPackageStructure": "KWin/Effect",
+    "KPlugin": {
+        "Category": "Appearance",
+        "Description": "Smoothly glides window geometry when maximizing, restoring, or keyboard tiling on the same screen",
+        "Description[zh_CN]": "最大化、还原或快捷键分屏平铺时平滑补间窗口位置与尺寸",
+        "EnabledByDefault": false,
+        "Id": "tileglide",
+        "License": "MIT",
+        "Name": "Tile & Maximize Glide",
+        "Name[zh_CN]": "最大化与分屏平滑变形"
+    },
+    "X-KDE-Ordering": 60,
+    "X-KWin-Exclusive-Category": "maximize",
+    "X-Plasma-API": "javascript"
+}

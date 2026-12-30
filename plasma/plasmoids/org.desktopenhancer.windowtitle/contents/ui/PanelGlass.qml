@@ -152,6 +152,11 @@ Item {
         return result
     }
 
+    // 外部顶栏歌词插件兼容列表，便于后续扩展而不改动布局逻辑。
+    readonly property var lyricsPlugins: ["com.zlx.lxpanellyrics"]
+    function isLyricsPlugin(name: string): bool {
+        return lyricsPlugins.indexOf(name) >= 0
+    }
     // 数值为左右留白。两套顶栏的时钟和任务列表按原配置分别取值。
     readonly property var margins: ({
         "org.kde.plasma.kickerdash": [4, 6],
@@ -179,14 +184,14 @@ Item {
             // 空任务栏和已收起的歌词仍有原生容器，按内容状态释放边距，避免宽度变化触发反复布局
             readonly property var padding: {
                 if (plugin === "org.kde.plasma.icontasks" && plate.tasksEmpty) return [0, 0]
-                if (plugin === "com.zlx.lxpanellyrics" && modelData.applet.contentVisible === false) return [0, 0]
+                if (glass.isLyricsPlugin(plugin) && modelData.applet.contentVisible === false) return [0, 0]
                 return glass.margins[plugin]
             }
             /**
              * 时钟、托盘和歌词共用 Plasma 的弹窗容器，未匹配到窗口时保留原样
              */
             readonly property var popupContainers: plugin === "org.kde.plasma.digitalclock" || plugin === "org.kde.plasma.systemtray"
-                || plugin === "com.zlx.lxpanellyrics"
+                || glass.isLyricsPlugin(plugin)
                 ? [...(modelData.applet.children ?? [])] : []
             // 托盘直接绘制活动标记，时钟和歌词的标记在紧凑容器里。
             property Item indicator: null
@@ -250,7 +255,7 @@ Item {
             property Binding popupAnimation: Binding {
                 target: cell.popup
                 property: "animated"
-                when: !!cell.popup && cell.plugin !== "com.zlx.lxpanellyrics"
+                when: !!cell.popup && !glass.isLyricsPlugin(cell.plugin)
                 value: false
                 restoreMode: Binding.RestoreBindingOrValue
             }
@@ -491,7 +496,7 @@ Item {
         readonly property int markerTop: tasks.width > 0 && tasks.height >= 28
             && (taskCell?.applet?.taskList?.rows ?? 1) === 1 ? Math.round(tasks.bottom) - 5 : -1
         // 歌词只在实际播放时出现
-        readonly property rect lyrics: box(cells["com.zlx.lxpanellyrics"] ?? null, 7)
+        readonly property rect lyrics: box(glass.lyricsPlugins.map(id => cells[id]).find(Boolean) ?? null, 7)
         // 托盘自身已包含折叠箭头。仅合并相邻的显示桌面按钮，兼容反向布局与单独移除组件
         readonly property var systemSections: {
             const tray = box(cells["org.kde.plasma.systemtray"] ?? null, 3)

@@ -36,6 +36,38 @@ Item {
     property string displayName: ""
     property int percent: 0
     property int maximum: 100
+    // 过载区（>100%）光点呼吸强度，仅在显示且超过 100% 时运行。
+    property real boostPulse: 0.55
+    // 电源档位切换语义光波状态，独立于 meter.visible 以免干扰音量/亮度 OSD 逻辑。
+    property string powerProfileWave: ""
+    property real powerSweep: 0
+
+    SequentialAnimation {
+        loops: Animation.Infinite
+        running: meter.visible && meter.percent > 100 && Kirigami.Units.shortDuration > 0
+        NumberAnimation { target: meter; property: "boostPulse"; from: 0.38; to: 0.85; duration: 700; easing.type: Easing.InOutSine }
+        NumberAnimation { target: meter; property: "boostPulse"; from: 0.85; to: 0.38; duration: 700; easing.type: Easing.InOutSine }
+    }
+    NumberAnimation {
+        id: powerWaveAnim
+        target: meter
+        property: "powerSweep"
+        from: 0
+        to: 1
+        duration: 640
+        easing.type: Easing.OutCubic
+    }
+    function powerWaveColor(profile: string): color {
+        if (profile === "power-saver") return "#7ef2c8"
+        if (profile === "performance") return "#ffb067"
+        if (profile === "balanced") return Qt.tint(meter.accent, "#48ffffff")
+        return meter.accent
+    }
+    function flashPowerWave(profile: string): void {
+        if (!anchorItem?.visible || !anchorItem?.Window.window?.visible || !profile) return
+        powerProfileWave = profile
+        if (Kirigami.Units.shortDuration > 0) powerWaveAnim.restart()
+    }
 
     // 消息收起、空间不足或顶栏隐藏时，不把旧数值带回普通时钟。
     onAvailableChanged: {
@@ -53,6 +85,7 @@ Item {
     }
     Core.PanelOsd {
         onPresented: popup => meter.present(popup)
+        onPowerProfileChanged: profile => meter.flashPowerWave(profile)
     }
 
     /**
@@ -161,6 +194,7 @@ Item {
             radius: height / 2
             color: Qt.tint(meter.accent, "#80000000")
             Rectangle {
+                id: fillBar
                 height: parent.height
                 radius: parent.radius
                 // 仅放大音量超过 100% 时使用警示色。
@@ -169,6 +203,28 @@ Item {
                 Behavior on width {
                     enabled: meter.progress === 1 && Kirigami.Units.shortDuration > 0
                     NumberAnimation { duration: Kirigami.Units.veryShortDuration; easing.type: Easing.OutCubic }
+                }
+            }
+            // 进度条末端聚光光点；音量 >100% 过载区时转为暖橙微呼吸。
+            Item {
+                visible: meter.percent > 0
+                x: fillBar.width
+                anchors.verticalCenter: parent.verticalCenter
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: meter.inlineSlot ? 12 : 16
+                    height: width
+                    radius: width / 2
+                    color: meter.percent > 100 ? "#ffad75" : Qt.tint(meter.accent, "#99ffffff")
+                    opacity: meter.percent > 100 ? meter.boostPulse : 0.62
+                }
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: meter.inlineSlot ? 5 : 6
+                    height: width
+                    radius: width / 2
+                    color: meter.percent > 100 ? "#ffe3c7" : "white"
+                    opacity: 0.98
                 }
             }
         }
@@ -182,6 +238,50 @@ Item {
             font.pixelSize: meter.inlineSlot || meter.compact ? 12 : 13
             font.features: ({"tnum": 1})
             color: "white"
+        }
+    }
+    // 电源档位切换语义光波叠加在主屏时钟胶囊上，不占 OSD 可见状态。
+    Rectangle {
+        id: powerWaveOverlay
+        objectName: "powerWaveOverlay"
+        readonly property color waveColor: meter.powerWaveColor(meter.powerProfileWave)
+        parent: meter.parent
+        enabled: false
+        z: 9998
+        x: meter.edge - meter.clockWidth
+        y: meter.y
+        width: meter.clockWidth
+        height: meter.height
+        radius: height / 2
+        color: "transparent"
+        border.width: 1.5
+        border.color: Qt.alpha(powerWaveOverlay.waveColor, Math.sin(Math.PI * meter.powerSweep) * 0.88)
+        clip: true
+        visible: powerWaveAnim.running && !!meter.anchorItem?.visible
+        Rectangle {
+            width: Math.max(56, parent.width * 0.62)
+            height: parent.height
+            x: -width + (parent.width + width) * meter.powerSweep
+            opacity: Math.sin(Math.PI * meter.powerSweep) * 0.72
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: "transparent" }
+                GradientStop { position: 0.5; color: powerWaveOverlay.waveColor }
+                GradientStop { position: 1; color: "transparent" }
+            }
+        }
+        Rectangle {
+            width: Math.max(56, parent.width * 0.62)
+            height: 2
+            anchors.top: parent.top
+            x: -width + (parent.width + width) * meter.powerSweep
+            opacity: Math.sin(Math.PI * meter.powerSweep) * 0.96
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: "transparent" }
+                GradientStop { position: 0.5; color: Qt.tint(powerWaveOverlay.waveColor, "#b8ffffff") }
+                GradientStop { position: 1; color: "transparent" }
+            }
         }
     }
 }

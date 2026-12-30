@@ -24,6 +24,13 @@ Material.LiquidGlass {
     // 与时钟和活动任务使用同一屏幕的壁纸色，深色玻璃上的小标记适当提亮。
     readonly property color accent: selectionColor(1, Kirigami.Theme.highlightColor)
     readonly property color marker: Qt.tint(accent, "#80ffffff")
+    // 实色高亮上的文字按底色亮度切换深浅，保证浅色壁纸下清晰可读。
+    function contrastInk(c: color): color {
+        const light = 0.2126 * Math.pow(c.r, 2.2) + 0.7152 * Math.pow(c.g, 2.2) + 0.0722 * Math.pow(c.b, 2.2)
+        return light > 0.185 ? "#060606" : "white"
+    }
+    readonly property color accentInk: contrastInk(center.accent)
+    readonly property color accentSecondary: Qt.alpha(accentInk, 0.78)
     // 以通知编号记录当前展开项，防止插入新消息后展开错行
     property var expandedId: null
     // 全部已读后共用一个退场进度，0 表示未开始，1 表示已收起
@@ -78,8 +85,8 @@ Material.LiquidGlass {
         property: "reveal"
         from: 0
         to: 1
-        duration: Math.round(Kirigami.Units.shortDuration * 1.5)
-        easing.type: Easing.OutCubic
+        duration: Math.round(Kirigami.Units.shortDuration * 2.1)
+        easing.type: Easing.OutQuint
     }
     NumberAnimation {
         id: exitAnimation
@@ -151,7 +158,7 @@ Material.LiquidGlass {
             id: countLabel
             anchors.centerIn: parent
             text: center.unread
-            color: "white"
+            color: center.accentInk
             font.pixelSize: 13
         }
     }
@@ -169,7 +176,7 @@ Material.LiquidGlass {
             anchors.centerIn: parent
             text: qsTr("全部已读")
             font.pixelSize: 14
-            color: "white"
+            color: (allHit.containsMouse || allHit.pressed) ? center.accentInk : "white"
         }
         MouseArea {
             id: allHit
@@ -203,6 +210,7 @@ Material.LiquidGlass {
         boundsBehavior: Flickable.StopAtBounds
         spacing: 8
         model: inbox
+        HoverHandler { id: listReveal; target: null; blocking: false }
         Controls.ScrollBar.vertical: Controls.ScrollBar {
             width: 5
             policy: Controls.ScrollBar.AsNeeded
@@ -214,17 +222,24 @@ Material.LiquidGlass {
             readonly property var timestamp: model.updated || model.created
             readonly property bool unread: rules.unread(model.read, timestamp, center.history.lastRead)
             readonly property bool expanded: center.expandedId === model.notificationId
+            // 打开时卡片错峰轻微上浮，与「全部已读」错峰滑出形成对称手感。
+            readonly property real enterDelay: Math.min(0.28, Math.max(0, y - list.contentY) / 900)
+            readonly property real enter: Math.max(0, Math.min(1, (center.reveal - enterDelay) / Math.max(0.01, 1 - enterDelay)))
             // 只按可见位置错开退场，最下方卡片在总时长的 30% 以内开始移动
             readonly property real delay: Math.min(0.30, Math.max(0, y - list.contentY) / 1000)
             // 每张卡片的滑出时长与弹窗入场一致
             readonly property real slide: Math.max(0, Math.min(1, (center.exitProgress - delay) * 3.5 / 1.5))
-            transform: Translate { x: card.width * 0.56 * card.slide * card.slide }
-            opacity: 1 - slide * slide
+            transform: Translate { x: card.width * 0.56 * card.slide * card.slide; y: (1 - card.enter) * 14 }
+            opacity: card.enter * (1 - slide * slide)
             width: list.width
             height: copy.height + 24
             radius: 16
             // 展开阅读时保留本屏主色，指针从正文移到展开按钮时保持同一片高光。
             color: expanded ? center.accent : (hit.containsMouse || expandHit.containsMouse) ? Qt.alpha(center.marker, 0.15) : "#0effffff"
+            revealHost: list
+            revealPoint: listReveal.point.position
+            revealActive: listReveal.hovered && !expanded
+            revealColor: center.marker
             scale: hit.pressed ? 0.982 : 1
             Behavior on scale { NumberAnimation { duration: Kirigami.Units.shortDuration; easing.type: Easing.OutCubic } }
             Kirigami.Icon {
@@ -253,7 +268,7 @@ Material.LiquidGlass {
                         text: card.model.applicationName || qsTr("通知")
                         textFormat: Text.PlainText
                         elide: Text.ElideRight
-                        color: "#e1ebf6"
+                        color: card.expanded ? center.accentSecondary : "#e1ebf6"
                         font.pixelSize: 13
                     }
                     Material.GlassText {
@@ -263,7 +278,7 @@ Material.LiquidGlass {
                         anchors.verticalCenter: parent.verticalCenter
                         text: Qt.formatDateTime(card.timestamp,
                               Qt.formatDate(card.timestamp) === Qt.formatDate(new Date()) ? "HH:mm" : "M/d HH:mm")
-                        color: "#d8e1ed"
+                        color: card.expanded ? center.accentSecondary : "#d8e1ed"
                         font.pixelSize: 12
                     }
                     Rectangle {
@@ -284,7 +299,7 @@ Material.LiquidGlass {
                     wrapMode: Text.Wrap
                     maximumLineCount: card.expanded ? 2147483647 : 1
                     elide: Text.ElideRight
-                    color: "#f4f5f6"
+                    color: card.expanded ? center.accentInk : "#f4f5f6"
                     font.pixelSize: 16
                 }
                 Material.GlassText {
@@ -295,7 +310,7 @@ Material.LiquidGlass {
                     wrapMode: Text.Wrap
                     maximumLineCount: card.expanded ? 2147483647 : 2
                     elide: Text.ElideRight
-                    color: "#e3eaf4"
+                    color: card.expanded ? Qt.alpha(center.accentInk, 0.90) : "#e3eaf4"
                     font.pixelSize: 15
                     lineHeight: 1.14
                 }
@@ -329,7 +344,7 @@ Material.LiquidGlass {
                     source: "go-down-symbolic"
                     isMask: true
                     rotation: card.expanded ? 180 : 0
-                    color: expandHit.containsMouse ? center.marker : "#d8e1ed"
+                    color: card.expanded ? center.accentInk : (expandHit.containsMouse ? center.marker : "#d8e1ed")
                     Behavior on rotation {
                         NumberAnimation { duration: Kirigami.Units.shortDuration; easing.type: Easing.OutCubic }
                     }

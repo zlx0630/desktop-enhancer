@@ -62,11 +62,16 @@ Item {
         // 切换时从上一帧的实际轮廓继续，快速折返不会跳回原图标。
         property rect originBounds
         property Item targetTask: null
-        property real progress: 1
+        property real leading: 1
+        property real trailing: 1
         property bool distant: false
-        // 前一轮滑动尚未结束时，直接从当前轮廓用一半时长追上新焦点
+        // 前一轮滑动尚未结束时，直接从当前轮廓用更短时长追上新焦点
         property bool rapid: false
-        readonly property int slideDuration: Math.round(Kirigami.Units.shortDuration * (rapid ? 0.75 : 1.5))
+        readonly property int leadDuration: Math.round(Kirigami.Units.shortDuration * (rapid ? 0.72 : 1.35))
+        readonly property int trailDuration: Math.round(Kirigami.Units.shortDuration * (rapid ? 1.05 : 1.95))
+        // 兼容既有测试与外部状态读取的汇总进度和主时长。
+        readonly property real progress: (leading + trailing) * 0.5
+        readonly property int slideDuration: leadDuration
         onBoundsChanged: {
             // 1. 同一任务位置微调时只更新终点，避免面板重排让动画不断重新起步。
             if (bounds.width <= 0) return
@@ -74,32 +79,36 @@ Item {
                 lastBounds = bounds
                 return
             }
-            // 2. 相邻图标之间牵伸，跨越多个图标时只在目标处轻轻展开。
+            // 2. 相邻及中等跨度图标间使用液态拉丝（前缘快、后缘慢），远跨度直接就位轻展。
             const current = Qt.rect(x, y, width, height)
             const distance = Math.abs(bounds.x - current.x)
-            const moving = slideDuration > 0 && opacity > 0.1 && current.width > 0
+            const moving = leadDuration > 0 && opacity > 0.1 && current.width > 0
                 && distance > 0 && restoredTask !== motion.activeTask
             const redirecting = slide.running
             slide.stop()
             rapid = redirecting
-            distant = moving && distance > 2.2 * bounds.width
+            distant = moving && distance > 4.5 * bounds.width
             targetTask = motion.activeTask
             originBounds = distant ? bounds : current
             lastBounds = bounds
-            progress = 1
+            leading = 1
+            trailing = 1
             if (moving) slide.start()
         }
-        // 前缘先走、后缘追上。限制总宽度，连续重定向也不会把多个任务连成一片。
-        readonly property real baseWidth: lastBounds.width + (originBounds.width - lastBounds.width) * (1 - progress)
-        readonly property real pull: {
-            const offset = Math.abs(lastBounds.x - originBounds.x)
-            const extension = Math.min(offset * 0.15, lastBounds.width * 0.16) * 4 * progress * (1 - progress)
-            return Math.min(extension, Math.max(0, (lastBounds.width * 1.34 - baseWidth) / 2))
-        }
-        readonly property real strain: pull / Math.max(1, lastBounds.width * 0.16)
-        x: lastBounds.x + (originBounds.x - lastBounds.x) * (1 - progress) - pull
+        // 前缘快到、后缘缓追，形成平滑的液态拉伸并限制最大伸展宽度。
+        readonly property real leadX: lastBounds.x + (originBounds.x - lastBounds.x) * (1 - leading)
+        readonly property real trailX: lastBounds.x + (originBounds.x - lastBounds.x) * (1 - trailing)
+        readonly property real leadW: lastBounds.width + (originBounds.width - lastBounds.width) * (1 - leading)
+        readonly property real trailW: lastBounds.width + (originBounds.width - lastBounds.width) * (1 - trailing)
+        readonly property real stretchRaw: Math.abs(leading - trailing) * Math.abs(lastBounds.x - originBounds.x)
+        readonly property real capStretch: Math.min(stretchRaw, lastBounds.width * 0.55)
+        readonly property real rawLeft: Math.min(leadX, trailX)
+        readonly property real rawRight: Math.max(leadX + leadW, trailX + trailW)
+        readonly property real baseWidth: lastBounds.width + (originBounds.width - lastBounds.width) * (1 - (leading + trailing) * 0.5)
+        readonly property real strain: Math.min(1, capStretch / Math.max(1, lastBounds.width * 0.42))
+        x: Math.min(rawLeft, rawRight - Math.min(rawRight - rawLeft, baseWidth + capStretch))
+        width: Math.min(rawRight - rawLeft, baseWidth + capStretch)
         y: lastBounds.y
-        width: baseWidth + 2 * pull
         height: lastBounds.height
         // 只跟随按下的那一个图标，失焦或委托卸载后不向其他任务传递压力。
         property TaskHover pressSource: null
@@ -118,7 +127,7 @@ Item {
             origin.x: capsule.width / 2
             origin.y: capsule.height / 2
             xScale: capsule.revealing ? 0.52 + 0.48 * capsule.spread
-                : 1 - 0.045 * capsule.pressure - (capsule.distant ? 0.22 * (1 - capsule.progress) : 0)
+                : 1 - 0.045 * capsule.pressure - (capsule.distant ? 0.22 * (1 - capsule.leading) : 0)
             yScale: capsule.revealing ? 0.86 + 0.14 * capsule.spread
                 : 1 - 0.085 * capsule.strain - 0.085 * capsule.pressure
         }
@@ -129,20 +138,30 @@ Item {
             from: 0
             to: 1
             duration: Math.round(Kirigami.Units.shortDuration * 1.4)
-            easing.type: Easing.OutCubic
+            easing.type: Easing.OutQuint
             onFinished: capsule.restoredTask = null
         }
         // 激活先到时结束刚起步的滑动，避免底图在两个图标之间展开。
         onRevealingChanged: if (revealing && slide.running) slide.complete()
-        onSlideDurationChanged: if (slideDuration <= 0 && slide.running) slide.complete()
-        NumberAnimation {
+        onLeadDurationChanged: if (leadDuration <= 0 && slide.running) slide.complete()
+        ParallelAnimation {
             id: slide
-            target: capsule
-            property: "progress"
-            from: 0
-            to: 1
-            duration: capsule.slideDuration
-            easing.type: Easing.OutCubic
+            NumberAnimation {
+                target: capsule
+                property: "leading"
+                from: 0
+                to: 1
+                duration: capsule.leadDuration
+                easing.type: Easing.OutQuint
+            }
+            NumberAnimation {
+                target: capsule
+                property: "trailing"
+                from: 0
+                to: 1
+                duration: capsule.trailDuration
+                easing.type: Easing.OutCubic
+            }
         }
         Behavior on opacity {
             NumberAnimation { duration: Kirigami.Units.shortDuration; easing.type: Easing.OutCubic }

@@ -72,7 +72,7 @@ test("左右屏上的同一相对位置产生相同路径，动画结束释放�
         f.click();
         f.effects.windowActivated.emit(f.target);
         assert.equal(f.animations.length, 1);
-        assert.equal(f.animations[0].duration, 228);
+        assert.equal(f.animations[0].duration, 193);
         assert.equal(f.animations[0].curve, QEasingCurve.Linear);
         assert.equal(f.animations[0].window, f.target);
         assert.deepEqual(f.uniforms.sourceEdge, [840 / 872, 0, 32 / 872, 400 / 480]);
@@ -117,11 +117,11 @@ test("连续切换或最小化只中断一次当前动画", () => {
     assert.equal(f.target.windowFrameGeometryChanged.count(), 0);
 });
 
-test("连点按距离在 140 至 160 毫秒内展开，间隔达到 400 毫秒时恢复原速", () => {
+test("连点按距离在 125 至 150 毫秒内展开，间隔达到 400 毫秒时恢复原速", () => {
     const f = setup();
     f.target.iconGeometry.x = 384;
     for (const [gap, height, expected] of [
-        [1000, 140, 208], [340, 140, 144], [399, 1650, 160], [400, 1650, 250]
+        [1000, 140, 176], [340, 140, 129], [399, 1650, 150], [400, 1650, 210]
     ]) {
         f.clock.ms += gap;
         f.target.geometry.height = height;
@@ -171,7 +171,7 @@ test("连续反向时按未完成的展开比例继续，同时收起另一个�
     setMinimized(f.target, false);
     assert.deepEqual(f.cancelled, [1]);
     assert.equal(f.animations[1].animations.at(-1).from, 0.5);
-    assert.equal(f.animations[1].duration, 77);
+    assert.equal(f.animations[1].duration, 69);
     setMinimized(f.cover, true);
     assert.notEqual(f.animations[1].animations.at(-1).fragmentShader,
         f.animations[2].animations.at(-1).fragmentShader);
@@ -192,7 +192,7 @@ test("连续两次反向沿用上一次的起点和时间进度", () => {
     // 收起三分之一后还原剩余差值的三分之一，展开度为 2/3 + 1/9。
     assert.ok(Math.abs(fold.animations.at(-1).from - 7 / 9) < 1e-9);
     assert.equal(fold.animations.at(-1).to, 0);
-    assert.equal(fold.duration, 120);
+    assert.equal(fold.duration, 107);
     assert.deepEqual(f.cancelled, [1, 2]);
 });
 

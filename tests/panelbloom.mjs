@@ -39,7 +39,7 @@ test("托盘靠近边界时按点击位置展开，指针移开后仍按原点�
     const {effects, effect, popup, calls} = setup();
     const w = popup();
     effects.windowAdded.emit(w);
-    assert.equal(calls[0].duration, 170);
+    assert.equal(calls[0].duration, 180);
     const [scale, offset] = calls[0].animations;
     assert.ok(scale.from >= 0.92 && scale.from < 1 && scale.to === 1);
     assert.ok(Math.abs(offset.from.value1 - (-55 - (-456 + 224)) * (1 - scale.from)) < 1e-6);
@@ -50,7 +50,7 @@ test("托盘靠近边界时按点击位置展开，指针移开后仍按原点�
     effects.cursorPos = {x: 1350, y: 50};
     w.deleted = true;
     effects.windowClosed.emit(w);
-    assert.equal(calls[1].duration, 120);
+    assert.equal(calls[1].duration, 115);
     assert.equal(calls[1].keepAlive, true);
     assert.deepEqual(calls[1].animations[1].to, offset.from);
     effect.animationEnded.emit(w);
@@ -63,11 +63,11 @@ test("快速关闭接续当前比例，跨屏互不打断，同屏换图标时�
     const {effects, popup, calls, cancelled, advance} = setup();
     const w = popup();
     effects.windowAdded.emit(w);
-    advance(85);
+    advance(90);
     effects.windowClosed.emit(w);
-    assert.equal(calls[1].animations[2].from, 0.875);
-    assert.equal(calls[1].duration, 105);
-    assert.equal(calls[1].animations[0].from, 1 - (1 - calls[0].animations[0].from) * 0.125);
+    assert.equal(calls[1].animations[2].from, 0.96875);
+    assert.equal(calls[1].duration, 111);
+    assert.equal(calls[1].animations[0].from, 1 - (1 - calls[0].animations[0].from) * 0.03125);
     effects.windowAdded.emit(popup(1));
     assert.equal(calls[2].animations[1].from.value1, 0);
     assert.deepEqual(cancelled, [1]);
@@ -84,7 +84,7 @@ test("大型日历按实际高度限制行程，保留系统动画速度", () =>
     const w = popup();
     w.geometry.height = 960;
     effects.windowAdded.emit(w);
-    assert.equal(calls[0].duration, 85);
+    assert.equal(calls[0].duration, 90);
     assert.ok(Math.abs((1 - calls[0].animations[0].from) * (960 + 6) - 36) < 1e-6);
 });
 

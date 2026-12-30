@@ -22,10 +22,20 @@ public:
         // 2. Plasma 先发信号再显示窗口。排队到同一线程的下一轮，仅读取最终状态。
         connect(service, SIGNAL(osdProgress(QString,int,int,QString)), this, SLOT(present()), Qt::QueuedConnection);
         connect(service, SIGNAL(osdText(QString,QString)), this, SLOT(present()), Qt::QueuedConnection);
+
+        // 3. 监听系统电源档位切换（Fn+Q 或电源托盘），驱动顶栏时钟胶囊语义流光。
+        QDBusConnection::systemBus().connect(
+            QStringLiteral("org.freedesktop.UPower.PowerProfiles"),
+            QStringLiteral("/org/freedesktop/UPower/PowerProfiles"),
+            QStringLiteral("org.freedesktop.DBus.Properties"),
+            QStringLiteral("PropertiesChanged"),
+            this,
+            SLOT(onPowerPropertiesChanged(QString,QVariantMap,QStringList)));
     }
 
 signals:
     void presented(QObject *popup);
+    void powerProfileChanged(const QString &profile);
 
 private slots:
     /**
@@ -40,6 +50,22 @@ private slots:
             }
         }
     }
+
+    /**
+     * 仅在 ActiveProfile 实际发生变化时向顶栏发送档位名。
+     */
+    void onPowerPropertiesChanged(const QString &iface, const QVariantMap &changed, const QStringList &) {
+        if (iface != QStringLiteral("org.freedesktop.UPower.PowerProfiles")) return;
+        const auto it = changed.constFind(QStringLiteral("ActiveProfile"));
+        if (it == changed.constEnd()) return;
+        const auto profile = it.value().toString();
+        if (profile.isEmpty() || profile == lastProfile) return;
+        lastProfile = profile;
+        emit powerProfileChanged(profile);
+    }
+
+private:
+    QString lastProfile;
 };
 
 class TitlePlugin : public QQmlExtensionPlugin {

@@ -1,3 +1,4 @@
+module org.desktopenhancer.windowtitle.core
 plugin windowtitle
 typeinfo windowtitle.qmltypes
 depends QtQml.Models

@@ -113,5 +113,21 @@ Rectangle {
             meter.present(popup)
             verify(popup.visible)
         }
+
+        function test_powerWave() {
+            tryCompare(meter, "available", true)
+            verify(!meter.visible)
+            compare(meter.powerWaveColor("power-saver"), Qt.color("#7ef2c8"))
+            compare(meter.powerWaveColor("performance"), Qt.color("#ffb067"))
+            meter.flashPowerWave("power-saver")
+            compare(meter.powerProfileWave, "power-saver")
+            verify(!meter.visible)
+            meter.flashPowerWave("balanced")
+            compare(meter.powerProfileWave, "balanced")
+            verify(!meter.visible)
+            meter.flashPowerWave("performance")
+            compare(meter.powerProfileWave, "performance")
+            verify(!meter.visible)
+        }
     }
 }
