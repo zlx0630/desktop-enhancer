@@ -4,3 +4,5 @@
 /extras/pinshot/build/
 /extras/ime/libenhancermodehint.so
 /extras/ime/libenhancermodeseal.so
+__pycache__/
+*.py[cod]
