@@ -22,8 +22,9 @@ restore_snapshot() {
 
 case ${1:-} in
 install)
-    # 1. 首次部署只接受全新的路径，不覆盖用户已有规则。
-    [[ $# -eq 5 && $(cat /sys/class/dmi/id/product_version) == 'Legion R9000P ARX8' ]]
+    # 1. 首次部署只接受全新的路径，不覆盖用户已有规则。默认校验 R9000P ARX8，可通过环境变量适配其他机型。
+    expected_model="${LEGION_POWER_PRODUCT_VERSION:-Legion R9000P ARX8}"
+    [[ $# -eq 5 && $(cat /sys/class/dmi/id/product_version) == "$expected_model" ]]
     for f in "$bin" "$unit" "$state"; do
         if [[ -e $f || -L $f ]]; then echo "保留已有路径 $f" >&2; exit 1; fi
     done

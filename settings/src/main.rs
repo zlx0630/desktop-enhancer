@@ -11,6 +11,25 @@ use std::{
     time::Duration,
 };
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SystemStatus {
+    /// KDE 当前电源档位，仅用于展示，不参与保存冲突检查。
+    power_profile: String,
+    /// legion-power-profiles 服务活跃状态。
+    legion_service: String,
+}
+
+impl SystemStatus {
+    /// @return 读取系统电源状态，工具缺失或服务未安装时返回空/未运行状态。
+    fn read() -> Self {
+        Self {
+            power_profile: run("powerprofilesctl", &["get"]).unwrap_or_default(),
+            legion_service: run("systemctl", &["is-active", "legion-power-profiles.service"])
+                .unwrap_or_else(|_| "inactive".into()),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Profile {
     /// 统一组件配置。
@@ -22,6 +41,18 @@ struct Profile {
     blur: bool,
     /// 顶栏神灯开关，设置接口保留原有 magiclamp 字段。
     magiclamp: bool,
+    /// 液态玻璃实时折射与自适应字色特效开关。
+    optics: bool,
+    /// 分屏拼接圆角特效开关。
+    tilecorners: bool,
+    /// 窗口从顶栏图标展开/关闭动画开关。
+    appflow: bool,
+    /// 最大化、还原和快捷键分屏平滑变形开关。
+    tileglide: bool,
+    /// 虚拟桌面切换液态圆点指示器开关。
+    desktopdots: bool,
+    /// 只读系统状态，不参与乐观锁比对。
+    system: SystemStatus,
 }
 
 /// @param program 本地 KDE 或系统工具
@@ -70,20 +101,50 @@ impl Profile {
             inactive: read_key("Round-Corners", "InactiveCornerRadius", "20")?,
             blur: read_key("Plugins", "blurEnabled", "true")?,
             magiclamp: read_key("Plugins", "panellampEnabled", "false")?,
+            optics: read_key("Plugins", "enhancer_opticsEnabled", "false")?,
+            tilecorners: read_key("Plugins", "kwin4_effect_tilecornersEnabled", "false")?,
+            appflow: read_key("Plugins", "appflowEnabled", "false")?,
+            tileglide: read_key("Plugins", "tileglideEnabled", "false")?,
+            desktopdots: read_key("Plugins", "desktopdotsEnabled", "false")?,
+            system: SystemStatus::read(),
         })
     }
 
-    /// @return 面板接收的完整配置，原生配置与组件设置分开持久化。
+    /// @return 仅包含可编辑字段的 JSON，用于提交前后的快照比对。
+    fn editable_json(&self) -> Value {
+        serde_json::json!({
+            "options": self.options,
+            "radius": self.radius,
+            "inactive": self.inactive,
+            "blur": self.blur,
+            "magiclamp": self.magiclamp,
+            "optics": self.optics,
+            "tilecorners": self.tilecorners,
+            "appflow": self.appflow,
+            "tileglide": self.tileglide,
+            "desktopdots": self.desktopdots
+        })
+    }
+
+    /// @return 面板接收的完整配置，包含只读的系统状态。
     fn json(&self) -> Value {
-        serde_json::json!({"options":self.options, "radius":self.radius,"inactive":self.inactive,
-            "blur":self.blur,"magiclamp":self.magiclamp})
+        let mut value = self.editable_json();
+        value["system"] = serde_json::json!({
+            "power_profile": self.system.power_profile,
+            "legion_service": self.system.legion_service,
+        });
+        value
     }
 
     /// @param data 设置中心发出的完整表单
     /// @return 校验通过的配置，缺少字段、配置过期或间距越界时不写入。
     fn edited(&self, data: &Value) -> io::Result<Self> {
-        // 1. 对照打开面板时的快照，拒绝覆盖其他窗口的新改动。
-        if data["expected"] != self.json() {
+        // 1. 对照打开面板时的可编辑快照，忽略只读系统状态变化（例如 Fn+Q 切档）。
+        let mut expected = data["expected"].clone();
+        if let Some(map) = expected.as_object_mut() {
+            map.remove("system");
+        }
+        if expected != self.editable_json() {
             return Err(io::Error::other(
                 "Settings changed. Reload before applying.",
             ));
@@ -113,6 +174,12 @@ impl Profile {
             },
             blur: serde_json::from_value(next["blur"].clone())?,
             magiclamp: serde_json::from_value(next["magiclamp"].clone())?,
+            optics: serde_json::from_value(next["optics"].clone())?,
+            tilecorners: serde_json::from_value(next["tilecorners"].clone())?,
+            appflow: serde_json::from_value(next["appflow"].clone())?,
+            tileglide: serde_json::from_value(next["tileglide"].clone())?,
+            desktopdots: serde_json::from_value(next["desktopdots"].clone())?,
+            system: self.system.clone(),
         })
     }
 
@@ -173,19 +240,69 @@ impl Profile {
         if baseline != self.options || native_changed {
             reload_script()?;
         }
-        // 4. 顶栏神灯独立加载。仅切换神灯时不重启布局脚本或面板。
+        // 4. 独立 KWin 特效按差异加载或卸载，互斥特效在启用时先关闭。
         if self.magiclamp != old.magiclamp {
-            apply_panel_lamp(self.magiclamp)?;
+            apply_kwin_effect("panellampEnabled", "panellamp", self.magiclamp)?;
+        }
+        if self.optics != old.optics {
+            if self.optics {
+                run(
+                    "kwriteconfig6",
+                    &[
+                        "--file",
+                        "kwinrc",
+                        "--group",
+                        "Plugins",
+                        "--key",
+                        "enhancer-opticsEnabled",
+                        "--type",
+                        "bool",
+                        "true",
+                    ],
+                )?;
+            }
+            apply_kwin_effect("enhancer_opticsEnabled", "enhancer_optics", self.optics)?;
+        }
+        if self.tilecorners != old.tilecorners {
+            if self.tilecorners {
+                apply_kwin_effect(
+                    "kwin4_effect_shapecornersEnabled",
+                    "kwin4_effect_shapecorners",
+                    false,
+                )?;
+            }
+            apply_kwin_effect(
+                "kwin4_effect_tilecornersEnabled",
+                "kwin4_effect_tilecorners",
+                self.tilecorners,
+            )?;
+        }
+        if self.appflow != old.appflow {
+            if self.appflow {
+                apply_kwin_effect("scaleEnabled", "scale", false)?;
+            }
+            apply_kwin_effect("appflowEnabled", "appflow", self.appflow)?;
+        }
+        if self.tileglide != old.tileglide {
+            if self.tileglide {
+                apply_kwin_effect("maximizeEnabled", "maximize", false)?;
+            }
+            apply_kwin_effect("tileglideEnabled", "tileglide", self.tileglide)?;
+        }
+        if self.desktopdots != old.desktopdots {
+            apply_desktop_dots(self.desktopdots)?;
         }
         Ok(())
     }
 }
 
-/// 持久化统一神灯开关，并确认当前 KWin 会话使用相同的状态。
-/// @param enabled 是否使用自定义神灯处理置前、最小化和还原
+/// 持久化 KWin 特效开关，并确认当前 KWin 会话使用相同的加载状态。
+/// @param config_key `kwinrc` 中 `[Plugins]` 下的键名
+/// @param effect_name KWin `/Effects` 接口识别的特效名
+/// @param enabled 目标启用状态
 /// @return 加载状态不一致时报告错误，由表单应用流程回退。
-fn apply_panel_lamp(enabled: bool) -> io::Result<()> {
-    // 1. 沿用设置接口的 magiclamp 字段，磁盘只写自定义特效的启用键。
+fn apply_kwin_effect(config_key: &str, effect_name: &str, enabled: bool) -> io::Result<()> {
+    // 1. 写入持久化配置键。
     run(
         "kwriteconfig6",
         &[
@@ -194,14 +311,14 @@ fn apply_panel_lamp(enabled: bool) -> io::Result<()> {
             "--group",
             "Plugins",
             "--key",
-            "panellampEnabled",
+            config_key,
             "--type",
             "bool",
             if enabled { "true" } else { "false" },
         ],
     )?;
 
-    // 2. KWin 重新读取配置后可能仍保留原来的脚本特效，按实际状态单独加载或卸载。
+    // 2. 按当前会话实际状态单独加载或卸载。
     let effect = |method: &str| {
         run(
             "qdbus6",
@@ -209,14 +326,14 @@ fn apply_panel_lamp(enabled: bool) -> io::Result<()> {
                 "org.kde.KWin",
                 "/Effects",
                 &format!("org.kde.kwin.Effects.{method}"),
-                "panellamp",
+                effect_name,
             ],
         )
     };
     let loaded = || {
         effect("isEffectLoaded")?
             .parse::<bool>()
-            .map_err(|_| io::Error::other("Invalid Panel Lamp state"))
+            .map_err(|_| io::Error::other(format!("Invalid {effect_name} state")))
     };
     if loaded()? != enabled {
         effect(if enabled {
@@ -225,8 +342,86 @@ fn apply_panel_lamp(enabled: bool) -> io::Result<()> {
             "unloadEffect"
         })?;
         if loaded()? != enabled {
-            return Err(io::Error::other("Panel Lamp state did not change"));
+            return Err(io::Error::other(format!(
+                "{effect_name} state did not change"
+            )));
         }
+    }
+    Ok(())
+}
+
+/// 持久化虚拟桌面圆点指示器开关，启用时关闭系统重复的 OSD 提示。
+fn apply_desktop_dots(enabled: bool) -> io::Result<()> {
+    if enabled {
+        let _ = run(
+            "kwriteconfig6",
+            &[
+                "--file",
+                "kwinrc",
+                "--group",
+                "Plugins",
+                "--key",
+                "desktopchangeosdEnabled",
+                "--type",
+                "bool",
+                "false",
+            ],
+        );
+    }
+    run(
+        "kwriteconfig6",
+        &[
+            "--file",
+            "kwinrc",
+            "--group",
+            "Plugins",
+            "--key",
+            "desktopdotsEnabled",
+            "--type",
+            "bool",
+            if enabled { "true" } else { "false" },
+        ],
+    )?;
+    let loaded = run(
+        "qdbus6",
+        &[
+            "org.kde.KWin",
+            "/Scripting",
+            "org.kde.kwin.Scripting.isScriptLoaded",
+            "desktopdots",
+        ],
+    )?;
+    if enabled && loaded != "true" {
+        if let Some(home) = env::var_os("HOME") {
+            let script = format!(
+                "{}/.local/share/kwin/scripts/desktopdots/contents/ui/main.qml",
+                home.to_string_lossy()
+            );
+            let _ = run(
+                "qdbus6",
+                &[
+                    "org.kde.KWin",
+                    "/Scripting",
+                    "org.kde.kwin.Scripting.loadDeclarativeScript",
+                    &script,
+                    "desktopdots",
+                ],
+            );
+        }
+        run(
+            "qdbus6",
+            &["org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.start"],
+        )?;
+    } else if !enabled && loaded == "true" {
+        run(
+            "qdbus6",
+            &[
+                "org.kde.KWin",
+                "/Scripting",
+                "org.kde.kwin.Scripting.unloadScript",
+                "desktopdots",
+            ],
+        )?;
     }
     Ok(())
 }
@@ -364,22 +559,46 @@ mod tests {
             inactive: 10,
             blur: true,
             magiclamp: true,
+            optics: true,
+            tilecorners: true,
+            appflow: true,
+            tileglide: true,
+            desktopdots: true,
+            system: SystemStatus {
+                power_profile: "power-saver".into(),
+                legion_service: "active".into(),
+            },
         }
     }
 
     #[test]
     fn changes_preserve_external_preferences_and_previous_gap() {
         let p = original();
+        let mut expected = p.json();
+        expected["system"]["power_profile"] = "performance".into();
         let mut next = p.json();
         next["options"]["gap"] = 8.into();
+        next["optics"] = false.into();
+        next["tilecorners"] = false.into();
+        next["appflow"] = false.into();
+        next["tileglide"] = false.into();
+        next["desktopdots"] = false.into();
         let after = p
-            .edited(&serde_json::json!({"expected":p.json(),"next":next}))
+            .edited(&serde_json::json!({"expected": expected, "next": next}))
             .unwrap();
         assert_eq!((after.options.gap, after.options.previous_gap), (8, 6));
         assert_eq!(after.inactive, 10);
+        assert!(
+            !after.optics
+                && !after.tilecorners
+                && !after.appflow
+                && !after.tileglide
+                && !after.desktopdots
+        );
+        assert_eq!(after.system.power_profile, "power-saver");
         next["radius"] = 15.into();
         let changed = after
-            .edited(&serde_json::json!({"expected":after.json(),"next":next}))
+            .edited(&serde_json::json!({"expected": after.json(), "next": next}))
             .unwrap();
         assert_eq!((changed.radius, changed.inactive), (15, 15));
     }
@@ -387,13 +606,16 @@ mod tests {
     #[test]
     fn reject_stale_partial_and_invalid_edits() {
         let p = original();
-        let mut change = serde_json::json!({"expected":{},"next":p.json()});
+        let mut change = serde_json::json!({"expected": {}, "next": p.json()});
+        assert!(p.edited(&change).is_err());
+        change["expected"] = p.json();
+        change["expected"]["optics"] = false.into();
         assert!(p.edited(&change).is_err());
         change["expected"] = p.json();
         change["next"]["radius"] = 45.into();
         assert!(p.edited(&change).is_err());
         change["next"]["radius"] = 12.into();
-        change["next"]["options"] = serde_json::json!({"gap":4});
+        change["next"]["options"] = serde_json::json!({"gap": 4});
         assert!(p.edited(&change).is_err());
     }
 }

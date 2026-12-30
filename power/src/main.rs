@@ -160,8 +160,10 @@ fn current(bus: &Connection) -> Result<Profile> {
 }
 
 fn main() -> Result<()> {
-    // 1. 还原入口不依赖电源服务在线。只允许在对应机型运行。
-    if read(Path::new("/sys/class/dmi/id/product_version"))? != "Legion R9000P ARX8" {
+    // 1. 还原入口不依赖电源服务在线。默认校验 Legion R9000P ARX8，支持环境变量指定兼容机型。
+    let expected =
+        env::var("LEGION_POWER_PRODUCT_VERSION").unwrap_or_else(|_| "Legion R9000P ARX8".into());
+    if read(Path::new("/sys/class/dmi/id/product_version"))? != expected {
         return Err("未适配的机器型号".into());
     }
     let cpu = Path::new(CPU);

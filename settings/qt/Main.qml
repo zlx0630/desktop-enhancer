@@ -46,6 +46,8 @@ ApplicationWindow {
     property var saved: null
     property var draft: null
     property bool busy: false
+    property bool saving: false
+    property real confirmSweep: 0
     property string errorText: ""
     property int page: 0
     readonly property bool dirty: JSON.stringify(saved) !== JSON.stringify(draft)
@@ -54,15 +56,20 @@ ApplicationWindow {
             ["tiling","悬浮分屏","为相邻窗口留出间距，鼠标靠近时显示分隔条"],
             ["fit_margins","自动修正边距","把接近铺满屏幕的窗口收回工作区内"],
             ["follow_pointer","鼠标跟随移屏","使用 Meta + Shift + 方向键时将指针移到窗口中心"],
-            ["raise_on_move","移屏后置前","仅在目标窗口被遮挡时调整层级"]
+            ["raise_on_move","移屏后置前","仅在目标窗口被遮挡时调整层级"],
+            ["tilecorners","分屏拼接圆角","平铺接缝与交点动态收拢内角，关闭后回退原生窗口边缘"],
+            ["desktopdots","虚拟桌面圆点","切换虚拟桌面时在屏幕下方显示液态白滴指示器"]
         ]},
         {title:"顶部面板", icon:"M3 5h18v14H3zM3 10h18M11 7.5h2", sub:"保留两块屏幕各自的面板布局", rows:[
             ["show_title","分屏窗口标题","分别显示每块屏幕当前桌面上最近使用的窗口"],
             ["message_island","消息灵动岛","主屏时钟显示消息预览，关闭后使用系统通知"],
-            ["blur","背景模糊","控制 KDE 全局毛玻璃效果，包括顶栏与消息中心"]
+            ["blur","背景模糊","控制 KDE 全局毛玻璃效果，包括顶栏与消息中心"],
+            ["optics","液态玻璃光学折射","采样背景实时折射并自适应字色，同步输入法与顶栏视效"]
         ]},
-        {title:"窗口动画", icon:"M13 2L10 9L3 12L10 15L13 22L16 15L22 12L16 9ZM3 3v4M1 5h4", sub:"顶栏神灯和四项装饰动画可独立设置", rows:[
+        {title:"窗口动画", icon:"M13 2L10 9L3 12L10 15L13 22L16 15L22 12L16 9ZM3 3v4M1 5h4", sub:"顶栏神灯、开关动画和四项装饰动画可独立设置", rows:[
             ["magiclamp","顶栏神灯","从顶栏图标展开被遮挡的窗口，最小化和还原沿同一路径播放"],
+            ["appflow","任务图标展开","新建窗口从顶栏图标位置等比展开，关闭时原位柔化收起"],
+            ["tileglide","最大化与分屏变形","最大化、还原和快捷键平铺时平滑补间窗口位置与尺寸"],
             ["draginset","拖动微倾","拖动时轻微收缩，随横向速度倾斜，停下回正，松开恢复大小"],
             ["screenpass","跨屏接力","快捷键移屏时平滑过渡，手动拖过屏幕交界时轻微提亮"],
             ["softfocusrise","焦点提亮","获得焦点的窗口短暂提亮"],
@@ -73,6 +80,16 @@ ApplicationWindow {
             ["fullscreen_saver","前台全屏时节能","适用于全屏游戏、视频和演示"]
         ]}
     ]
+    /**
+     * 映射 KDE 电源档位名称到中文标签。
+     * @param profile powerprofilesctl 返回的档位名
+     */
+    function powerLabel(profile) {
+        if (profile === "power-saver") return "省电 · 3.6 GHz"
+        if (profile === "balanced") return "平衡 · 4.2 GHz"
+        if (profile === "performance") return "性能 · 全频"
+        return profile || "未知"
+    }
     /**
      * 更新单个字段，替换草稿以触发预览重绘。
      * @param key 配置名
@@ -91,6 +108,7 @@ ApplicationWindow {
      */
     function request(save) {
         busy = true
+        saving = save
         errorText = ""
         backend.request(save ? {expected:saved, next:draft} : {})
     }
@@ -100,12 +118,59 @@ ApplicationWindow {
         target: app.backend
         function onCompleted(values, error) {
             // 1. 失败时保留草稿，允许重试或重新读取当前设置。
+            const wasSaving = app.saving
+            app.saving = false
             app.busy = false
             app.errorText = error
             if (error) return
-            // 2. 以后端回读的有效配置作为下一次比较基准。
+            // 2. 以后端回读的有效配置作为下一次比较基准，成功保存时播放顶边确认光流。
             app.saved = values
             app.draft = values
+            if (wasSaving && Kirigami.Units.shortDuration > 0) confirmAnim.restart()
+        }
+    }
+    NumberAnimation {
+        id: confirmAnim
+        target: app
+        property: "confirmSweep"
+        from: 0
+        to: 1
+        duration: 380
+        easing.type: Easing.OutCubic
+    }
+    Item {
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: 22
+        z: 50
+        enabled: false
+        clip: true
+        visible: confirmAnim.running
+        Rectangle {
+            width: Math.min(260, parent.width * 0.42)
+            height: 20
+            anchors.top: parent.top
+            x: -width + (parent.width + width) * app.confirmSweep
+            opacity: Math.sin(Math.PI * app.confirmSweep) * 0.40
+            gradient: Gradient {
+                orientation: Gradient.Vertical
+                GradientStop { position: 0; color: app.accent }
+                GradientStop { position: 1; color: "transparent" }
+            }
+        }
+        Rectangle {
+            width: Math.min(260, parent.width * 0.42)
+            height: 2
+            anchors.top: parent.top
+            x: -width + (parent.width + width) * app.confirmSweep
+            opacity: Math.sin(Math.PI * app.confirmSweep) * 0.92
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: "transparent" }
+                GradientStop { position: 0.5; color: Qt.tint(app.accent, "#b8ffffff") }
+                GradientStop { position: 1; color: "transparent" }
+            }
         }
     }
     // 内置线框图标，不依赖系统主题是否提供对应文件。
@@ -219,15 +284,38 @@ ApplicationWindow {
                 boundsBehavior: Flickable.StopAtBounds
                 clip:true
                 ScrollBar.vertical: ScrollBar {}
-                Connections { target:app; function onPageChanged() { scroll.contentY=0 } }
+                Connections {
+                    target: app
+                    function onPageChanged() {
+                        scroll.contentY = 0
+                        if (Kirigami.Units.shortDuration > 0) pageFade.restart()
+                    }
+                }
+                NumberAnimation {
+                    id: pageFade
+                    target: options
+                    property: "pageReveal"
+                    from: 0
+                    to: 1
+                    duration: 150
+                    easing.type: Easing.OutQuint
+                }
                 ColumnLayout {
                     id: options
+                    property real pageReveal: 1
+                    opacity: 0.25 + 0.75 * pageReveal
+                    transform: Translate { y: (1 - options.pageReveal) * 10 }
                     width: scroll.width - 10
                     enabled: !!app.draft && !app.busy
                     spacing: 8
+                    HoverHandler { id: cardReveal; target: null; blocking: false }
                     InsetGlass {
                         visible: app.page === 0
                         color: "#155fe5ce"
+                        revealHost: options
+                        revealPoint: cardReveal.point.position
+                        revealActive: cardReveal.hovered
+                        revealColor: app.accent
                         Layout.fillWidth: true
                         Layout.preferredHeight: 126
                         RowLayout {
@@ -303,6 +391,10 @@ ApplicationWindow {
                             Layout.fillWidth:true
                             Layout.preferredHeight: Math.max(74, labels.implicitHeight+22)
                             color: option.hovered || option.visualFocus ? "#1ce1f2ff" : "#10e6f3ff"
+                            revealHost: options
+                            revealPoint: cardReveal.point.position
+                            revealActive: cardReveal.hovered
+                            revealColor: app.accent
                             RowLayout {
                                 anchors.fill: parent
                                 anchors.leftMargin: 18; anchors.rightMargin: 14
@@ -334,6 +426,56 @@ ApplicationWindow {
                             }
                         }
                     }
+                    InsetGlass {
+                        visible: app.page === 3 && !!(app.saved?.system?.power_profile || app.saved?.system?.legion_service)
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Math.max(78, powerInfo.implicitHeight + 24)
+                        color: "#125fe5ce"
+                        revealHost: options
+                        revealPoint: cardReveal.point.position
+                        revealActive: cardReveal.hovered
+                        revealColor: app.accent
+                        RowLayout {
+                            id: powerInfo
+                            anchors.fill: parent
+                            anchors.leftMargin: 18
+                            anchors.rightMargin: 16
+                            spacing: 12
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 4
+                                Text {
+                                    text: "当前电源档位：" + app.powerLabel(app.saved?.system?.power_profile ?? "")
+                                    color: app.primary
+                                    font.pixelSize: 15
+                                    font.weight: Font.Medium
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    text: "通过 Fn+Q 或 KDE 电源托盘切换档位，legion-power-profiles 服务自动同步频率上限与 EPP。"
+                                    color: app.secondary
+                                    font.pixelSize: 13
+                                }
+                            }
+                            Rectangle {
+                                readonly property bool running: app.saved?.system?.legion_service === "active"
+                                implicitWidth: serviceLabel.implicitWidth + 18
+                                implicitHeight: 26
+                                radius: 13
+                                color: running ? Qt.alpha(app.accent, 0.24) : "#22ffffff"
+                                border.width: 1
+                                border.color: running ? Qt.alpha(app.accent, 0.52) : "#30ffffff"
+                                Text {
+                                    id: serviceLabel
+                                    anchors.centerIn: parent
+                                    text: parent.running ? "服务运行中" : "未运行"
+                                    color: parent.running ? app.accent : app.secondary
+                                    font.pixelSize: 12
+                                }
+                            }
+                        }
+                    }
                     Text {
                         visible:app.page === 3
                         Layout.fillWidth:true
@@ -348,14 +490,30 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 spacing: 10
                 Text {
+                    id: statusText
                     Layout.fillWidth:true
                     text: app.errorText || (app.busy ? "正在同步…" : app.dirty ? "有未应用的更改" : "设置已同步")
                     color: app.errorText ? "#ffb2a8" : app.secondary
                     font.pixelSize:13
                     elide:Text.ElideRight
-                    ToolTip.text: text
-                    ToolTip.visible: hovered.hovered && truncated
                     HoverHandler { id:hovered }
+                    ToolTip {
+                        visible: hovered.hovered && statusText.truncated
+                        y: -height - 8
+                        padding: 10
+                        contentItem: Text {
+                            text: statusText.text
+                            color: app.primary
+                            font.pixelSize: 13
+                            wrapMode: Text.Wrap
+                        }
+                        background: Material.LiquidGlass {
+                            color: "#eb19232c"
+                            outlined: true
+                            glint: 0.55
+                            radius: 10
+                        }
+                    }
                 }
                 ActionButton {
                     text:app.errorText ? "重新读取" : "撤销更改"

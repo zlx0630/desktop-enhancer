@@ -85,6 +85,21 @@ def prepare(share, stage):
     copy_theme(original, window, "Layan Wallpaper")
     (window / (original.name + "rc")).rename(window / (window.name + "rc"))
     (window / "decoration.svg").write_bytes(svg.toxml(encoding="UTF-8"))
+    # 4. 清理上游按钮 SVG 中悬空的 #g1000 引用，消除 KWin 开窗日志噪音。
+    for button in ("maximize.svg", "restore.svg"):
+        btn_path = window / button
+        if not btn_path.exists():
+            continue
+        btn_svg = minidom.parse(str(btn_path))
+        btn_ids = {n.getAttribute("id") for n in btn_svg.getElementsByTagName("*") if n.hasAttribute("id")}
+        removed = False
+        for use in list(btn_svg.getElementsByTagName("use")):
+            href = use.getAttribute("xlink:href") or use.getAttribute("href")
+            if href.startswith("#") and href[1:] not in btn_ids:
+                use.parentNode.removeChild(use)
+                removed = True
+        if removed:
+            btn_path.write_bytes(btn_svg.toxml(encoding="UTF-8"))
 
 
 if __name__ == "__main__":
