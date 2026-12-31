@@ -149,44 +149,47 @@ float candidateCenter(float y) {
 }
 
 /**
- * 绘制 7px 嘿咻滚珠与快打迷你分身，支持横向打字压扁与纵向切行拉伸。
+ * 四角内凹星芒精确有符号距离（内部为负，外部为正），与顶栏和切换印章同形。
+ */
+float sdSparkle(vec2 p, float r) {
+    vec2 q = abs(p);
+    return (q.x <= r && q.y <= r)
+        ? r - length(q - vec2(r))
+        : length(vec2(max(q.x, q.y) - r, min(q.x, q.y)));
+}
+
+/**
+ * 绘制液态四角星芒与快打迷你星芒，支持横向打字压扁与纵向切行拉伸。
  */
 vec4 drawBead(vec4 outCol, vec2 pixel, float cy, float squash, float vel, float miniLife) {
     float cx = 12.5;
+    vec3 glowCol = mix(accent, vec3(1.0), 0.55);
     if (miniLife > 0.01) {
         float arc = sin(3.14159265 * miniLife);
-        float miniR = 1.85 * clamp(arc * 1.15, 0.0, 1.15);
-        vec2 miniC = vec2(cx - 2.8 - 1.6 * arc, cy - 6.2 * arc);
-        float dm = length(pixel - miniC);
-        float rimA = (1.0 - smoothstep(miniR - 0.35, miniR + 0.85, dm)) * clamp(arc * 1.4, 0.0, 1.0);
-        float coreA = (1.0 - smoothstep(miniR - 0.45, miniR + 0.35, dm)) * clamp(arc * 1.4, 0.0, 1.0);
-        vec4 rimSrc = vec4(vec3(0.95) * rimA, rimA);
-        vec4 coreSrc = vec4(vec3(0.047, 0.055, 0.055) * coreA, coreA);
-        outCol = rimSrc + outCol * (1.0 - rimSrc.a);
-        outCol = coreSrc + outCol * (1.0 - coreSrc.a);
+        float miniR = 2.6 * clamp(arc * 1.15, 0.0, 1.15);
+        vec2 miniC = vec2(cx - 2.6 - 1.5 * arc, cy - 6.0 * arc);
+        float dm = sdSparkle(pixel - miniC, miniR);
+        float miniVis = clamp(arc * 1.35, 0.0, 1.0);
+        float miniHaloA = exp(-max(dm, 0.0) * 1.15) * 0.30 * miniVis;
+        outCol = vec4(glowCol * miniHaloA, miniHaloA) + outCol * (1.0 - miniHaloA);
+        float miniA = (1.0 - smoothstep(-0.4, 0.55, dm)) * miniVis * 0.90;
+        outCol = vec4(vec3(miniA), miniA) + outCol * (1.0 - miniA);
     }
 
-    float sx = clamp((1.0 + squash * 0.14) / (1.0 + abs(vel) * 0.65), 0.64, 1.32);
-    float sy = clamp(1.0 / sx, 0.76, 1.62);
+    float sx = clamp((1.0 + squash * 0.14) / (1.0 + abs(vel) * 0.65), 0.72, 1.24);
+    float sy = clamp(1.0 / sx, 0.80, 1.48);
     vec2 q = (pixel - vec2(cx, cy)) / vec2(sx, sy);
-    float d = length(q);
-    float rCore = 3.25;
-    float haloA = (1.0 - smoothstep(rCore + 0.6, rCore + 2.6, d)) * 0.36;
-    vec3 glowCol = mix(accent, vec3(1.0), 0.35);
+    float rStar = 5.1;
+    float sd = sdSparkle(q, rStar);
+
+    float haloA = exp(-max(sd, 0.0) * 0.85) * 0.40;
     vec4 haloSrc = vec4(glowCol * haloA, haloA);
     outCol = haloSrc + outCol * (1.0 - haloSrc.a);
 
-    float rimA = 1.0 - smoothstep(rCore + 0.65, rCore + 1.45, d);
-    vec4 rimSrc = vec4(vec3(0.96) * rimA, rimA);
-    outCol = rimSrc + outCol * (1.0 - rimSrc.a);
-
-    float coreA = 1.0 - smoothstep(rCore - 0.45, rCore + 0.35, d);
-    vec4 coreSrc = vec4(vec3(0.047, 0.055, 0.055) * coreA, coreA);
-    outCol = coreSrc + outCol * (1.0 - coreSrc.a);
-
-    float glintA = (1.0 - smoothstep(0.25, 0.85, length(pixel - vec2(cx - 1.0 * sx, cy - 1.0 * sy)))) * 0.72 * coreA;
-    vec4 glintSrc = vec4(vec3(glintA), glintA);
-    outCol = glintSrc + outCol * (1.0 - glintSrc.a);
+    float starA = 1.0 - smoothstep(-0.45, 0.55, sd);
+    vec3 starCol = mix(vec3(1.0), mix(accent, vec3(1.0), 0.72), smoothstep(0.0, rStar, length(q)));
+    vec4 starSrc = vec4(starCol * starA, starA);
+    outCol = starSrc + outCol * (1.0 - starSrc.a);
     return outCol;
 }
 
