@@ -54,6 +54,8 @@ Material.LiquidGlass {
     }
     // 每次打开由顶部轻微放大淡入
     property real reveal: 0
+    // 防止在收起动画期间连续点击多张卡片触发多次应用切换。
+    property bool opening: false
     signal dismiss()
     width: 432
     height: 68 + Math.min(470, Math.max(94, list.contentHeight))
@@ -67,6 +69,7 @@ Material.LiquidGlass {
     focus: opened
     Keys.onEscapePressed: dismiss()
     onOpenedChanged: {
+        opening = false
         // 提前关闭时取消退场，避免延迟关闭下一次打开的列表。
         if (!opened) {
             enterAnimation.stop()
@@ -108,9 +111,12 @@ Material.LiquidGlass {
          */
         filterRowCallback: function(row) {
             const index = center.history.index(row, 0)
-            const time = center.history.data(index, NM.Notifications.UpdatedRole)
-                      || center.history.data(index, NM.Notifications.CreatedRole)
-            return rules.unread(center.history.data(index, NM.Notifications.ReadRole), time, center.history.lastRead)
+            const rawTime = center.history.data(index, NM.Notifications.UpdatedRole)
+                         || center.history.data(index, NM.Notifications.CreatedRole)
+            if (!(rawTime instanceof Date) || isNaN(rawTime.getTime())) return false
+            const cutoff = center.history.lastRead instanceof Date && !isNaN(center.history.lastRead.getTime())
+                ? center.history.lastRead : new Date(0)
+            return rules.unread(!!center.history.data(index, NM.Notifications.ReadRole), rawTime, cutoff)
         }
     }
 
@@ -119,6 +125,7 @@ Material.LiquidGlass {
      * @param item 当前卡片的代理行，原始通知已移除时忽略本次点击
      */
     function openMessage(item) {
+        if (opening) return
         // 1. 使用通知编号定位原始行，不能直接使用过滤后的列表行号。
         const key = item.notificationId
         const canOpen = item.hasDefaultAction && !item.expired
@@ -127,12 +134,16 @@ Material.LiquidGlass {
         for (let row = 0; row < history.count; ++row) {
             const idx = history.index(row, 0)
             if (history.data(idx, NM.Notifications.IdRole) !== key) continue
-            // 2. 先记录已读。关闭列表后代理行会立即销毁，后续只使用原始模型。
+            // 2. 先锁定本次点击并记录已读。关闭列表后代理行会立即销毁，后续只使用原始模型。
+            opening = true
             history.setData(idx, true, NM.Notifications.ReadRole)
             const activated = adapter.openApplication(entry, name,
                 canOpen ? () => history.invokeDefaultAction(idx, NM.Notifications.Close) : null)
-            // 3. 找不到可唤醒的应用时保留卡片，仍能阅读完整正文。
-            if (!activated) expandedId = expandedId === key ? null : key
+            // 3. 找不到可唤醒的应用时解锁并保留卡片，仍能阅读完整正文。
+            if (!activated) {
+                opening = false
+                expandedId = expandedId === key ? null : key
+            }
             return
         }
     }

@@ -24,8 +24,25 @@ Item {
     x: preview.edge - width
     y: parent ? Math.round((parent.height-height)/2) : 0
 
+    // 独立回退模式下同样根据壁纸主色自动避开相近色相。
+    function contrastUnreadColor(bg: color, tone: string, isInhibited: bool): color {
+        let h = isInhibited ? 252 : (tone === "chat" ? 16 : 208)
+        const s = isInhibited ? 0.72 : (tone === "chat" ? 0.78 : 0.76)
+        const l = isInhibited ? 0.58 : (tone === "chat" ? 0.56 : 0.54)
+        if (bg.a > 0 && bg.hslSaturation > 0.14 && bg.hslHue >= 0) {
+            const bgHue = bg.hslHue * 360
+            const dist = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b))
+            if (dist(h, bgHue) < 65) {
+                const candidates = isInhibited ? [172, 316] : (tone === "chat" ? [176, 332] : [34, 326])
+                h = dist(candidates[0], bgHue) >= dist(candidates[1], bgHue) ? candidates[0] : candidates[1]
+            }
+        }
+        return Qt.hsla(h / 360, s, l, 1)
+    }
+
     // 在原时钟文字后添加底色，保留当前字体、时间格式和秒数更新。
     Material.LiquidGlass {
+        id: fallbackGlass
         parent: status.anchorItem ?? status
         anchors.centerIn: parent
         visible: !status.preview.glassFace && status.available && !!status.anchorItem?.visible && opacity > 0
@@ -35,12 +52,23 @@ Item {
         }
         width: status.width
         height: status.height
+        readonly property color semanticColor: status.contrastUnreadColor(
+            wallpaperAccent, status.unreadTone, status.unread === 0 && status.inhibited)
         tint: status.unread > 0
-            ? (status.unreadTone === "chat"
-                ? Qt.alpha("#e8845c", 0.48)
-                : Qt.alpha(selectionColor(1, Kirigami.Theme.highlightColor), 0.50))
-            : (status.inhibited ? Qt.alpha("#7b6cf6", 0.36) : "transparent")
+            ? Qt.alpha(semanticColor, 0.52)
+            : (status.inhibited ? Qt.alpha(semanticColor, 0.40) : "transparent")
         z: -0.5
+        Rectangle {
+            x: 5
+            anchors.verticalCenter: parent.verticalCenter
+            width: 5
+            height: 5
+            radius: 2.5
+            color: Qt.tint(fallbackGlass.semanticColor, "#90ffffff")
+            border.width: 1
+            border.color: Qt.alpha("#081018", 0.35)
+            visible: status.unread > 0 || status.inhibited
+        }
     }
     // 提示窗口由 Plasma 在顶栏外定位，避免落入顶栏玻璃反色区或被面板裁切。
     PlasmaCore.ToolTipArea {

@@ -148,14 +148,18 @@ Item {
                 mouseMove(parent,20,10)
                 tryVerify(() => body.x < -5)
             }
-            // 4. 新正文从头开始，短消息不再移动。
+            // 4. 新正文从头开始（含垂直轻推落位），短消息不再移动，进度微光丝正常可见。
             island.present(4,"chat","Preview","Short","system-file-manager",true)
             compare(view.contentY,0)
+            const filament = findChild(island, "readingProgress")
+            verify(!!filament && filament.visible)
             if (Kirigami.Units.shortDuration > 0) {
                 verify(body.opacity < 1)
                 tryCompare(body,"opacity",1)
+                tryCompare(body,"slideY",0)
             } else {
                 compare(body.opacity,1)
+                compare(body.slideY,0)
             }
             tryVerify(() => island.width < island.limit)
             compare(island.overflow,0)

@@ -57,10 +57,13 @@ Item {
     // 用展开后的宽度判断是否需要滚动，胶囊伸缩时不改变阅读节奏
     readonly property int overflow: body ? Math.max(0, Math.ceil(line.naturalWidth - limit)) : 0
     readonly property bool scrollable: overflow > 0 && Kirigami.Units.shortDuration > 0
-    // 以每秒 48 个逻辑像素阅读。起步和收尾各走半段匀速距离，极短的正文省去匀速段
-    readonly property int travelMs: rules.scrollMs(overflow)
+    // 溢出较少时保持舒适慢滚，超长正文适度提速减少拖沓感。
+    readonly property int travelMs: overflow > 320
+        ? Math.round(rules.scrollMs(overflow) * 0.80) : rules.scrollMs(overflow)
     readonly property int rampMs: Math.min(360, travelMs)
     readonly property real rampPart: rampMs / (2 * travelMs)
+    // 静态消息阅读进度（1 → 0），与底部微光丝共用。
+    property real staticProgress: 1
     // 滚动时给首尾留足阅读时间，静态预览仍按原有时限收起
     readonly property int displayTime: scrollable ? lead.duration + travelMs + rampMs + tail.duration
                                                  : rules.displayMs(travelMs)
@@ -119,10 +122,15 @@ Item {
         iconName = icon
         actionable = !!canOpen
         timeText = Qt.formatTime(new Date(), "HH:mm")
-        // 3. 新正文只淡入一次，图标和发送人不参与切换动画。
+        // 3. 新正文做短距垂直轻推（Slot Roll），图标和发送人稳在原地。
         fade.stop()
         bodyText.opacity = 1
-        if (replace && Kirigami.Units.shortDuration > 0) fade.start()
+        bodyText.slideY = 0
+        if (replace && Kirigami.Units.shortDuration > 0) {
+            bodyText.opacity = 0.15
+            bodyText.slideY = 7
+            fade.start()
+        }
         if ((!same || replace) && Kirigami.Units.shortDuration > 0) sweepAnim.restart()
         opened = true
         startReading()
@@ -136,11 +144,16 @@ Item {
         // 2. 静态摘要与滚动互斥，避免定时器在长消息读完前关闭预览。
         if (scrollable) {
             timeout.stop()
+            staticDecay.stop()
             if (!reading.running) reading.start()
         } else {
             reading.stop()
             viewport.position = 0
-            if (!inspecting) timeout.restart()
+            if (!inspecting) {
+                timeout.restart()
+                staticProgress = 1
+                if (Kirigami.Units.shortDuration > 0) staticDecay.restart()
+            }
         }
     }
     // 面板挪动或调整动画设置后，等本轮布局更新完再重新判断。
@@ -152,6 +165,7 @@ Item {
         // 保留当前位置直到胶囊消失，避免收起时文字闪回开头。
         reading.stop()
         timeout.stop()
+        staticDecay.stop()
         opened = false
     }
     onProgressChanged: {
@@ -172,14 +186,33 @@ Item {
         if (inspecting) timeout.stop()
         else if (opened && !scrollable) timeout.restart()
     }
-    NumberAnimation {
+    ParallelAnimation {
         id: fade
-        target: bodyText
-        property: "opacity"
-        from: 0.2
-        to: 1
-        duration: Kirigami.Units.shortDuration
-        easing.type: Easing.OutCubic
+        NumberAnimation {
+            target: bodyText
+            property: "opacity"
+            from: 0.15
+            to: 1
+            duration: Math.round(Kirigami.Units.shortDuration * 1.1)
+            easing.type: Easing.OutCubic
+        }
+        NumberAnimation {
+            target: bodyText
+            property: "slideY"
+            from: 7
+            to: 0
+            duration: Math.round(Kirigami.Units.shortDuration * 1.25)
+            easing.type: Easing.OutQuint
+        }
+    }
+    NumberAnimation {
+        id: staticDecay
+        target: island
+        property: "staticProgress"
+        from: 1
+        to: 0
+        duration: island.displayTime
+        paused: running && island.inspecting
     }
     SequentialAnimation {
         id: sweepAnim
@@ -228,6 +261,22 @@ Item {
             }
         }
     }
+    // 底部极细阅读进度微光丝：悬停暂停时同步停住，结束后零开销。
+    Rectangle {
+        id: progressFilament
+        objectName: "readingProgress"
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 2
+        anchors.horizontalCenter: parent.horizontalCenter
+        height: 1.5
+        radius: 1
+        readonly property real ratio: island.scrollable ? Math.max(0, 1 - viewport.position) : island.staticProgress
+        width: Math.max(0, (island.width - island.height) * ratio)
+        visible: island.opened && island.progress === 1 && width > 2
+        color: Qt.alpha(Qt.tint(island.sheenAccent, "#a8ffffff"), 0.34)
+        enabled: false
+        z: 9
+    }
     Timer { id: timeout; interval: island.displayTime; onTriggered: island.dismiss() }
     SequentialAnimation {
         id: reading
@@ -266,13 +315,17 @@ Item {
     Item {
         id: line
         anchors.fill: parent
-        opacity: Math.max(0, (island.progress - 0.65)/0.35)
+        // 展开时错峰浮现，收起时文字提前淡出避免被胶囊边缘硬切。
+        opacity: island.opened
+            ? Math.max(0, (island.progress - 0.50) / 0.50)
+            : Math.max(0, (island.progress - 0.72) / 0.28)
         // 先给图标和时间留位，按标题与正文的自然宽度确定展开终点。
         readonly property real fixedWidth: icon.anchors.leftMargin + icon.width + sender.anchors.leftMargin
             + viewport.anchors.leftMargin + viewport.anchors.rightMargin
             + divider.width + divider.anchors.rightMargin + stamp.width + stamp.anchors.rightMargin
         readonly property real senderWidth: Math.min(sender.implicitWidth, island.limit * (island.body ? 0.27 : 0.60))
         readonly property real naturalWidth: fixedWidth + senderWidth + bodyText.implicitWidth
+        readonly property real openSettle: island.opened ? (1 - Math.max(0, (island.progress - 0.60) / 0.40)) * 6 : 0
         Kirigami.Icon {
             id: icon
             anchors.left: parent.left
@@ -280,6 +333,8 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             width: island.small ? 20 : 23
             height: width
+            readonly property real iconReveal: Math.max(0, (island.progress - 0.48) / 0.52)
+            scale: island.opened ? (0.86 + 0.14 * iconReveal) : 1
             source: island.iconName
             fallback: "notifications"
         }
@@ -294,6 +349,7 @@ Item {
             color: "white"
             elide: Text.ElideRight
             font.pixelSize: island.textSize
+            transform: Translate { x: line.openSettle }
         }
         Item {
             id: viewport
@@ -312,7 +368,7 @@ Item {
             // 原生字形按整像素绘制，小数位移交给平滑采样的可见图层，首尾停下时对齐像素。
             layer.smooth: true
             transform: Translate {
-                x: viewport.layer.enabled ? Math.floor(viewport.offset) - viewport.offset : 0
+                x: (viewport.layer.enabled ? Math.floor(viewport.offset) - viewport.offset : 0) + line.openSettle
             }
             layer.effect: MultiEffect {
                 autoPaddingEnabled: false
@@ -324,6 +380,7 @@ Item {
             Material.GlassText {
                 id: bodyText
                 objectName: "bodyText"
+                property real slideY: 0
                 x: viewport.layer.enabled ? -Math.floor(viewport.offset) : -viewport.offset
                 width: island.scrollable ? implicitWidth : Math.max(0, parent.width)
                 anchors.verticalCenter: parent.verticalCenter
@@ -333,6 +390,7 @@ Item {
                 elide: island.scrollable ? Text.ElideNone : Text.ElideRight
                 color: "#f6fbff"
                 font.pixelSize: island.textSize
+                transform: Translate { y: bodyText.slideY }
             }
         }
         Rectangle {
@@ -421,6 +479,15 @@ Item {
             onClicked: function(event) {
                 if (event.button === Qt.RightButton) island.dismiss()
                 else island.activate()
+            }
+            // 悬停暂停滚动时支持滚轮横向拨动长消息，无需干等动画结束。
+            onWheel: function(wheel) {
+                if (!island.scrollable || !island.inspecting || island.overflow <= 0) return
+                const delta = wheel.angleDelta.y !== 0 ? wheel.angleDelta.y : wheel.angleDelta.x
+                if (delta === 0) return
+                viewport.position = Math.max(0, Math.min(1,
+                    viewport.position - delta / Math.max(160, island.overflow * 2.2)))
+                wheel.accepted = true
             }
         }
     }

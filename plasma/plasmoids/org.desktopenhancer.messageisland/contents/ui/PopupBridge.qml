@@ -63,11 +63,14 @@ Item {
 
     function refreshUnreadTone() {
         const model = messages.history
+        const cutoff = model.lastRead instanceof Date && !isNaN(model.lastRead.getTime())
+            ? model.lastRead : new Date(0)
         for (let row = 0; row < model.count; ++row) {
             const index = model.index(row, 0)
-            const time = model.data(index, NM.Notifications.UpdatedRole)
-                      || model.data(index, NM.Notifications.CreatedRole)
-            if (rules.unread(model.data(index, NM.Notifications.ReadRole), time, model.lastRead)) {
+            const rawTime = model.data(index, NM.Notifications.UpdatedRole)
+                         || model.data(index, NM.Notifications.CreatedRole)
+            if (!(rawTime instanceof Date) || isNaN(rawTime.getTime())) continue
+            if (rules.unread(!!model.data(index, NM.Notifications.ReadRole), rawTime, cutoff)) {
                 latestUnreadTone = classifyTone(
                     model.data(index, NM.Notifications.DesktopEntryRole),
                     model.data(index, NM.Notifications.ApplicationNameRole))
@@ -108,6 +111,34 @@ Item {
      * 直接读取标题共用的任务源，保留其他虚拟桌面和最小化窗口。
      */
     readonly property var windows: rules.taskSource
+    // 仅在 defaultAction 未能主动切窗时兜底激活单个匹配窗口。
+    property string pendingEntry: ""
+    property string pendingName: ""
+    Timer {
+        id: fallbackActivate
+        interval: 140
+        onTriggered: {
+            const entry = bridge.pendingEntry
+            const name = bridge.pendingName
+            bridge.pendingEntry = ""
+            bridge.pendingName = ""
+            if (!entry && !name) return
+            const target = bridge.findWindow(entry, name)
+            if (target && target !== bridge.windows.activeTask)
+                bridge.windows.requestActivate(target)
+        }
+    }
+    Connections {
+        target: bridge.windows
+        function onActiveTaskChanged() {
+            // defaultAction 已经切到目标窗口时取消兜底激活，避免一次点击唤起两个不同应用。
+            if (fallbackActivate.running) {
+                fallbackActivate.stop()
+                bridge.pendingEntry = ""
+                bridge.pendingName = ""
+            }
+        }
+    }
 
     /**
      * 根据通知定位窗口。Rust 从所有屏幕和虚拟桌面的任务中选择最优项。
@@ -128,22 +159,33 @@ Item {
      * @return 已交给应用或桌面处理时返回 true，找不到目标时返回 false 供原入口展开阅读
      */
     function openApplication(entry, name, defaultAction) {
-        // 1. 先定位已有窗口，再触发应用默认动作，防止动作回调同步改动弹窗或模型。
-        const target = findWindow(entry, name)
-        if (defaultAction) defaultAction()
-        // 2. Wayland 下飞书等应用可能不消费 ActivationToken，仅靠默认动作无法把窗口切回前台；
-        //    已有窗口时同步由任务模型激活（跨虚拟桌面/还原最小化），仅剩托盘且无默认动作时再走托盘唤醒。
-        if (target) {
-            windows.requestActivate(target)
-        } else if (!defaultAction) {
-            const tray = center?.plasmoid?.containment
-            const anchor = panel?.clockItem
-            if (!anchor || !tray?.systemTrayModel || typeof tray.activate !== "function") return false
-            const service = rules.trayService(tray.systemTrayModel, entry || "", name || "")
-            if (!service) return false
-            tray.activate(service, anchor.mapToGlobal(anchor.width / 2, anchor.height), anchor)
+        // 1. 清理上一次未完成的兜底激活，防止连续点击叠加切换多个应用。
+        fallbackActivate.stop()
+        pendingEntry = ""
+        pendingName = ""
+        if (defaultAction) {
+            // 2. 优先交给应用自身动作定位会话；若未切换前台窗口，140ms 后再兜底激活单个匹配窗口。
+            defaultAction()
+            if (entry || name) {
+                pendingEntry = entry || ""
+                pendingName = name || ""
+                fallbackActivate.restart()
+            }
+        } else {
+            // 3. 历史通知无可用动作时，优先激活已有窗口，其次再尝试唯一托盘项。
+            const target = findWindow(entry, name)
+            if (target) {
+                windows.requestActivate(target)
+            } else {
+                const tray = center?.plasmoid?.containment
+                const anchor = panel?.clockItem
+                if (!anchor || !tray?.systemTrayModel || typeof tray.activate !== "function") return false
+                const service = rules.trayService(tray.systemTrayModel, entry || "", name || "")
+                if (!service) return false
+                tray.activate(service, anchor.mapToGlobal(anchor.width / 2, anchor.height), anchor)
+            }
         }
-        // 3. 只有成功派发动作才收起列表。
+        // 4. 只有成功派发动作才收起列表。
         if (messages.opened) messages.dialog.visible = false
         return true
     }

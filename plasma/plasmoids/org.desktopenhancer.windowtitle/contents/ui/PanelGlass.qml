@@ -410,6 +410,21 @@ Item {
             Accessible.ignored: true
         }
     }
+    // 计算与当前壁纸主色保持高反差的未读/免打扰语义色；壁纸换色时自动避开相近色相。
+    function contrastUnreadColor(bg: color, tone: string, inhibited: bool): color {
+        let h = inhibited ? 252 : (tone === "chat" ? 16 : 208)
+        const s = inhibited ? 0.72 : (tone === "chat" ? 0.78 : 0.76)
+        const l = inhibited ? 0.58 : (tone === "chat" ? 0.56 : 0.54)
+        if (bg.a > 0 && bg.hslSaturation > 0.14 && bg.hslHue >= 0) {
+            const bgHue = bg.hslHue * 360
+            const dist = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b))
+            if (dist(h, bgHue) < 65) {
+                const candidates = inhibited ? [172, 316] : (tone === "chat" ? [176, 332] : [34, 326])
+                h = dist(candidates[0], bgHue) >= dist(candidates[1], bgHue) ? candidates[0] : candidates[1]
+            }
+        }
+        return Qt.hsla(h / 360, s, l, 1)
+    }
     /**
      * 消息和音量提示都是网格外的浮层。只跟随本屏实际展开的一个，消息优先
      */
@@ -582,19 +597,20 @@ Item {
                 // 扩展消息时加强弧面明暗，合成器未接管时沿用原有的深色底。
                 readonly property bool clockSection: plate.clock.width > 0 && bounds.x === plate.capsule.x
                 readonly property bool lyricsSection: plate.lyrics.width > 0 && bounds.x === plate.lyrics.x
+                readonly property bool clockHasUnread: clockSection && !glass.overlay && (glass.status?.unread ?? 0) > 0
+                readonly property bool clockInhibited: clockSection && !glass.overlay && !clockHasUnread && !!glass.status?.inhibited
+                readonly property bool clockActiveState: clockHasUnread || clockInhibited
+                readonly property color semanticColor: clockActiveState
+                    ? glass.contrastUnreadColor(wallpaperAccent, glass.status?.unreadTone ?? "system", clockInhibited)
+                    : "transparent"
                 density: glass.alpha + (glass.overlay && clockSection ? 0.13 : 0)
                 curveOpacity: refracting ? density * 0.53 : 0
-                // 未读按来源轻微分色（聊天暖色 / 系统主题色），免打扰用靛紫磨砂，播放中的歌词给轻氛围底色。
+                // 未读按来源并自动避开壁纸主色，免打扰用靛紫磨砂，播放中的歌词给轻氛围底色。
                 tint: {
-                    if (clockSection && !glass.overlay) {
-                        if ((glass.status?.unread ?? 0) > 0) {
-                            const pulse = glass.clockPulse * 0.12
-                            return glass.status?.unreadTone === "chat"
-                                ? Qt.alpha("#e8845c", 0.48 + pulse)
-                                : Qt.alpha(selectionColor(1, Kirigami.Theme.highlightColor), 0.50 + pulse)
-                        }
-                        if (glass.status?.inhibited) return Qt.alpha("#7b6cf6", 0.36)
-                    }
+                    if (clockHasUnread)
+                        return Qt.alpha(semanticColor, 0.52 + glass.clockPulse * 0.12)
+                    if (clockInhibited)
+                        return Qt.alpha(semanticColor, 0.40)
                     if (lyricsSection && plate.lyricsPlaying)
                         return Qt.alpha(selectionColor(1, Kirigami.Theme.highlightColor), 0.18)
                     return "transparent"
@@ -602,6 +618,36 @@ Item {
                 Behavior on tint {
                     enabled: glass.transitionDuration > 0
                     ColorAnimation { duration: glass.transitionDuration }
+                }
+                // 未读/免打扰时补一圈柔和内收宝石边光，避免在相近色壁纸上融底。
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 1
+                    radius: Math.max(0, parent.radius - 1)
+                    color: "transparent"
+                    border.width: 1
+                    border.color: Qt.alpha(Qt.tint(section.semanticColor, "#55ffffff"), 0.44)
+                    visible: section.clockActiveState
+                    enabled: false
+                }
+                // 极简形态标记点：不依赖颜色也能瞬间区分是否有未读或专注状态。
+                Rectangle {
+                    objectName: "unreadDot"
+                    x: 5
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 5
+                    height: 5
+                    radius: 2.5
+                    color: Qt.tint(section.semanticColor, "#90ffffff")
+                    border.width: 1
+                    border.color: Qt.alpha("#081018", 0.35)
+                    visible: section.clockActiveState && section.width >= 60
+                    enabled: false
+                    scale: visible ? 1 : 0
+                    Behavior on scale {
+                        enabled: glass.transitionDuration > 0
+                        NumberAnimation { duration: 180; easing.type: Easing.OutBack }
+                    }
                 }
                 texture: strip.status === Image.Ready ? strip : null
             }

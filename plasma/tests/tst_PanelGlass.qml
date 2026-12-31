@@ -681,17 +681,30 @@ Item {
 
             statusMock.unreadTone = "chat"
             statusMock.unread = 2
-            tryVerify(() => repeater.itemAt(clockIdx).tint.a > 0.4 && repeater.itemAt(clockIdx).tint.r > 0.8)
+            const clockSection = repeater.itemAt(clockIdx)
+            const dot = findChild(clockSection, "unreadDot")
+            verify(!!dot)
+            tryVerify(() => clockSection.tint.a > 0.4 && dot.visible)
+
+            // 验证色相避让：暖棕壁纸下聊天色自动避开暖色，蓝色壁纸下系统色自动避开蓝色。
+            const hueDist = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b))
+            const warmBg = Qt.color("#976331")
+            const chatOnWarm = glass.contrastUnreadColor(warmBg, "chat", false)
+            verify(hueDist(chatOnWarm.hslHue * 360, warmBg.hslHue * 360) >= 65)
+            const blueBg = Qt.color("#2a6fd6")
+            const sysOnBlue = glass.contrastUnreadColor(blueBg, "system", false)
+            verify(hueDist(sysOnBlue.hslHue * 360, blueBg.hslHue * 360) >= 65)
 
             statusMock.unreadTone = "system"
             statusMock.unread = 1
-            tryVerify(() => repeater.itemAt(clockIdx).tint.a > 0.4)
+            tryVerify(() => clockSection.tint.a > 0.4 && dot.visible)
 
             statusMock.unread = 0
             statusMock.inhibited = true
-            tryVerify(() => Math.abs(repeater.itemAt(clockIdx).tint.a - 0.36) < 0.02 && repeater.itemAt(clockIdx).tint.b > 0.8)
+            tryVerify(() => Math.abs(clockSection.tint.a - 0.40) < 0.02 && dot.visible)
 
             statusMock.inhibited = false
+            tryVerify(() => !dot.visible)
             lyrics.applet.contentVisible = false
             lyrics.applet.playerSnapshot = ({playback: "paused"})
             tryCompare(lyrics, "width", 0)
