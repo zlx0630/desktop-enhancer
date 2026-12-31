@@ -457,7 +457,7 @@ ApplicationWindow {
                                 Text {
                                     Layout.fillWidth: true
                                     wrapMode: Text.WordWrap
-                                    text: app.previewFeedback || "依次触发左边界光晕、右边界光晕与底部电源脉冲"
+                                    text: app.previewFeedback || "依次触发左边界光晕、右边界光晕、底部电源脉冲与三边余光呼吸"
                                     color: app.previewFeedback ? app.accent : app.secondary
                                     font.pixelSize: 13
                                 }

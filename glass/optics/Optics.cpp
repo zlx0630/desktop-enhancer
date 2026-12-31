@@ -330,6 +330,11 @@ class Optics final : public OffscreenEffect {
     };
     QHash<EffectWindow *, LogicalOutput *> windowOutputs;
     QHash<LogicalOutput *, QVector<PortalSide>> portals;
+    struct ShadowState {
+        QPointer<EffectWindow> window;
+        std::array<Rect, 3> strips{};
+    };
+    QHash<LogicalOutput *, ShadowState> maxShadows;
     QString lastFocusScreenName;
     WindowEdges::Clock::time_point lastPortalAt{};
     quint64 portalDraws = 0;
@@ -384,6 +389,7 @@ public:
             trayLinks.remove(output->name());
             panelSections.remove(output->name());
             panelFocus.remove(output->name());
+            maxShadows.remove(output);
             if (lastFocusScreenName == output->name()) lastFocusScreenName.clear();
         });
         connect(effects, &EffectsHandler::windowActivated, this, [this] { syncPanelFocus(); });
@@ -604,6 +610,7 @@ public:
         const bool normal = screen && !outputTarget && !(mask & PAINT_SCREEN_TRANSFORMED) && !contourFailed;
         QScopedValueRollback<WindowEdges::Pass> pass(edgePass,
             (normal || sliding) ? edges.prepare(screen, view, damage, sliding) : WindowEdges::Pass());
+        if (screen && !outputTarget) syncMaxShadow(screen, normal ? edgePass.front.data() : nullptr);
         QScopedValueRollback<const RenderTarget *> guard(outputTarget, &target);
         if (!effects->paintScreen(target, view, mask, damage, screen)) return false;
 
@@ -1035,27 +1042,56 @@ private:
         vbo->unbindArrays();
     }
 
-    void paintMaxShadow(const RenderTarget &target, const RenderViewport &view,
-                        EffectWindow *window, const Region &damage, float opacity) {
-        if (!window || !window->screen() || window->isFullScreen() || window->isDeleted() || opacity <= 0.05f) return;
+    static std::array<Rect, 3> maxShadowStrips(EffectWindow *window) {
+        if (!window || !window->screen() || window->isFullScreen() || window->isDeleted()) return {};
         const Rect geo = window->frameGeometry().rounded();
         const Rect sgeo = window->screen()->geometry();
         const int leftGap = std::clamp(geo.left() - sgeo.left(), 0, 8);
         const int rightGap = std::clamp(sgeo.right() - geo.right(), 0, 8);
         const int bottomGap = std::clamp(sgeo.bottom() - geo.bottom(), 0, 8);
-        if (leftGap < 2 && rightGap < 2 && bottomGap < 2) return;
+        if (leftGap < 2 && rightGap < 2 && bottomGap < 2) return {};
+        return {{
+            leftGap >= 2 ? Rect(geo.left() - leftGap, geo.top(), leftGap, geo.height()) : Rect(),
+            rightGap >= 2 ? Rect(geo.right(), geo.top(), rightGap, geo.height()) : Rect(),
+            bottomGap >= 2 ? Rect(geo.left() - leftGap, geo.bottom(), geo.width() + leftGap + rightGap, bottomGap) : Rect(),
+        }};
+    }
+
+    // 切换、关闭或还原最大化窗口时主动重绘旧/新留白阴影带，防止静止壁纸留下 6px 残影。
+    void syncMaxShadow(LogicalOutput *screen, EffectWindow *front) {
+        const auto next = maxShadowStrips(front);
+        const bool hasNext = std::any_of(next.begin(), next.end(), [](const Rect &r) { return !r.isEmpty(); });
+        auto it = maxShadows.find(screen);
+        if (it == maxShadows.end()) {
+            if (!hasNext) return;
+            maxShadows.insert(screen, {front, next});
+            for (const auto &r : next) if (!r.isEmpty()) effects->addRepaint(r);
+            return;
+        }
+        if (it->window == front && it->strips == next) return;
+        for (const auto &r : it->strips) if (!r.isEmpty()) effects->addRepaint(r);
+        if (!hasNext) {
+            maxShadows.erase(it);
+            return;
+        }
+        for (const auto &r : next) if (!r.isEmpty()) effects->addRepaint(r);
+        it->window = front;
+        it->strips = next;
+    }
+
+    void paintMaxShadow(const RenderTarget &target, const RenderViewport &view,
+                        EffectWindow *window, const Region &damage, float opacity) {
+        if (opacity <= 0.05f) return;
+        const auto rects = maxShadowStrips(window);
+        if (rects[0].isEmpty() && rects[1].isEmpty() && rects[2].isEmpty()) return;
         if (!ensureContour()) return;
 
-        struct ShadowStrip { Rect rect; float side; float alpha; };
-        const std::array<ShadowStrip, 3> strips{{
-            {leftGap >= 2 ? Rect(geo.left() - leftGap, geo.top(), leftGap, geo.height()) : Rect(), -3.0f, 0.20f * opacity},
-            {rightGap >= 2 ? Rect(geo.right(), geo.top(), rightGap, geo.height()) : Rect(), 3.0f, 0.20f * opacity},
-            {bottomGap >= 2 ? Rect(geo.left() - leftGap, geo.bottom(), geo.width() + leftGap + rightGap, bottomGap) : Rect(), 4.0f, 0.28f * opacity},
-        }};
-        for (const auto &s : strips) {
-            if (s.rect.isEmpty()) continue;
-            if (damage != Region::infinite() && !damage.intersects(view.mapToDeviceCoordinatesAligned(s.rect))) continue;
-            drawPortalQuad(target, view, s.rect, s.side, s.alpha, 0.0f, QVector3D(0, 0, 0));
+        constexpr std::array<float, 3> sides{{-3.0f, 3.0f, 4.0f}};
+        const std::array<float, 3> alphas{{0.20f * opacity, 0.20f * opacity, 0.28f * opacity}};
+        for (std::size_t i = 0; i < rects.size(); ++i) {
+            if (rects[i].isEmpty()) continue;
+            if (damage != Region::infinite() && !damage.intersects(view.mapToDeviceCoordinatesAligned(rects[i]))) continue;
+            drawPortalQuad(target, view, rects[i], sides[i], alphas[i], 0.0f, QVector3D(0, 0, 0));
         }
     }
 
