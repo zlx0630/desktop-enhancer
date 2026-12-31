@@ -13,6 +13,7 @@ QtObject {
     property var seams: []
     property var activeSeam: null
     property var hint: null
+    property bool splitPillEnabled: true
     property var ratioHint: null
     property string ratioText: ""
     property point ratioPos: Qt.point(0, 0)
@@ -29,7 +30,7 @@ QtObject {
     }
 
     function updateRatio(win) {
-        if (!rules.tiling || !win || !win.tile || !win.resize || !win.output || win.deleted
+        if (!rules.tiling || !splitPillEnabled || !win || !win.tile || !win.resize || !win.output || win.deleted
                 || Workspace.isEffectActive("overview") || Workspace.isEffectActive("tileseditor")) {
             hideRatio()
             return

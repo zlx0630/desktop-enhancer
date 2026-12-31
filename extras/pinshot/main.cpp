@@ -2,7 +2,9 @@
 #include <LayerShellQt/Window>
 #include <QDBusInterface>
 #include <QDBusReply>
+#include <QEvent>
 #include <QGuiApplication>
+#include <QLockFile>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
@@ -11,7 +13,10 @@
 #include <QRasterWindow>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QTimer>
+#include <algorithm>
 #include <cmath>
+#include <functional>
 
 using Layer = LayerShellQt::Window;
 
@@ -31,6 +36,52 @@ static QImage capture()
     return QImage(file);
 }
 
+// 从系统剪贴板读取图片，兼容 imageData 与常见位图 MIME 数据。
+static QImage clipboardImage()
+{
+    const auto *mime = KSystemClipboard::instance()->mimeData(QClipboard::Clipboard);
+    if (!mime) return {};
+    if (mime->hasImage()) {
+        const QImage img = qvariant_cast<QImage>(mime->imageData());
+        if (!img.isNull()) return img;
+    }
+    for (const char *format : {"image/png", "image/jpeg", "image/webp", "image/bmp"}) {
+        if (mime->hasFormat(QLatin1String(format))) {
+            const QByteArray bytes = mime->data(QLatin1String(format));
+            QImage img;
+            if (!bytes.isEmpty() && img.loadFromData(bytes)) return img;
+        }
+    }
+    return {};
+}
+
+// 对尺寸、格式与至多 64 个均匀采样像素计算快速指纹，避免重复弹出同一张图。
+static quint64 imageSignature(const QImage &img)
+{
+    quint64 h = 1469598103934665603ULL;
+    auto mix = [&h](quint64 v) {
+        h ^= v;
+        h *= 1099511628211ULL;
+    };
+    mix(quint64(img.width()));
+    mix(quint64(img.height()));
+    mix(quint64(img.format()));
+    const int w = img.width();
+    const int ht = img.height();
+    if (w > 0 && ht > 0) {
+        const int cols = std::min(8, w);
+        const int rows = std::min(8, ht);
+        for (int r = 0; r < rows; ++r) {
+            const int y = (r * (ht - 1)) / std::max(1, rows - 1);
+            for (int c = 0; c < cols; ++c) {
+                const int x = (c * (w - 1)) / std::max(1, cols - 1);
+                mix(quint64(img.pixel(x, y)));
+            }
+        }
+    }
+    return h;
+}
+
 // 优先把贴图放在截取动作完成后的活动屏幕上。
 static QScreen *activeOutput()
 {
@@ -44,7 +95,8 @@ static QScreen *activeOutput()
 
 class Pin : public QRasterWindow {
 public:
-    Pin(const QImage &picture, QScreen *output) : image(picture)
+    Pin(const QImage &picture, QScreen *output, std::function<void(quint64)> copied = {})
+        : image(picture), onCopied(std::move(copied))
     {
         // 1. 独立浮层不抢输入焦点，不预留工作区，也不覆盖系统锁屏。
         setFlags(Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus);
@@ -132,6 +184,7 @@ private:
         // 右键关闭，中键复制原图，左键拖动不碰剪贴板。
         if (event->button() == Qt::RightButton) close();
         else if (event->button() == Qt::MiddleButton) {
+            if (onCopied) onCopied(imageSignature(image));
             auto *data = new QMimeData;
             data->setImageData(image);
             KSystemClipboard::instance()->setMimeData(data, QClipboard::Clipboard);
@@ -169,6 +222,7 @@ private:
     }
 
     QImage image;
+    std::function<void(quint64)> onCopied;
     Layer *layer;
     QPoint position;
     QPointF grab;
@@ -176,11 +230,210 @@ private:
     bool folded = false;
 };
 
+// 常驻监听模式下的右下角轻浮窗，仅在有新剪贴板图片时显示，空闲时零定时器零 CPU。
+class ClipboardToast : public QRasterWindow {
+public:
+    static constexpr int kWidth = 224;
+    static constexpr int kHeight = 68;
+    static constexpr int kDurationMs = 3500;
+    static constexpr int kTickMs = 50;
+
+    explicit ClipboardToast(std::function<void(const QImage &)> pinAction)
+        : onPin(std::move(pinAction))
+    {
+        setFlags(Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus);
+        auto fmt = format();
+        fmt.setAlphaBufferSize(8);
+        setFormat(fmt);
+        resize(kWidth, kHeight);
+        layer = Layer::get(this);
+        layer->setScope("on-screen-display");
+        layer->setLayer(Layer::LayerTop);
+        layer->setExclusiveZone(-1);
+        layer->setAnchors(Layer::Anchors(Layer::AnchorRight) | Layer::AnchorBottom);
+        layer->setMargins({0, 0, 20, 24});
+        layer->setDesiredSize({kWidth, kHeight});
+        layer->setKeyboardInteractivity(Layer::KeyboardInteractivityNone);
+        layer->setActivateOnShow(false);
+        layer->setCloseOnDismissed(false);
+        setCursor(Qt::PointingHandCursor);
+
+        timer.setInterval(kTickMs);
+        connect(&timer, &QTimer::timeout, this, [this] {
+            if (hovered) return;
+            remainingMs -= kTickMs;
+            if (remainingMs <= 0) {
+                dismiss();
+                return;
+            }
+            update(QRect(0, kHeight - 5, kWidth, 5));
+        });
+    }
+
+    void present(const QImage &img, QScreen *output)
+    {
+        if (!output) return;
+        pending = img;
+        // 预先生成 48x48 居中裁剪缩略图，绘制阶段零缩放开销。
+        const int side = std::min(img.width(), img.height());
+        const QRect crop((img.width() - side) / 2, (img.height() - side) / 2, side, side);
+        thumbnail = img.copy(crop).scaled(48, 48, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        remainingMs = kDurationMs;
+        hovered = false;
+        setScreen(output);
+        layer->setScreen(output);
+        layer->setDesiredSize({kWidth, kHeight});
+        show();
+        update();
+        timer.start();
+    }
+
+    void dismiss()
+    {
+        timer.stop();
+        hide();
+        pending = {};
+        thumbnail = {};
+        hovered = false;
+    }
+
+protected:
+    bool event(QEvent *ev) override
+    {
+        if (ev->type() == QEvent::Enter) {
+            hovered = true;
+            update();
+        } else if (ev->type() == QEvent::Leave) {
+            hovered = false;
+            update();
+        }
+        return QRasterWindow::event(ev);
+    }
+
+    void mousePressEvent(QMouseEvent *ev) override
+    {
+        if (ev->button() == Qt::RightButton) {
+            dismiss();
+        } else if (ev->button() == Qt::LeftButton && !pending.isNull()) {
+            const QImage img = pending;
+            dismiss();
+            if (onPin) onPin(img);
+        }
+    }
+
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        painter.setCompositionMode(QPainter::CompositionMode_Source);
+        painter.fillRect(QRect(QPoint(), size()), Qt::transparent);
+        painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
+        painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform | QPainter::TextAntialiasing);
+
+        const QRectF card = QRectF(QPointF(), size()).adjusted(0.5, 0.5, -0.5, -0.5);
+        QPainterPath clip;
+        clip.addRoundedRect(card, 14, 14);
+        painter.save();
+        painter.setClipPath(clip);
+
+        // 1. 深色液态玻璃底与顶部柔和反光。
+        painter.fillRect(card, hovered ? QColor("#f21c242e") : QColor("#e8161c24"));
+        QLinearGradient sheen(0, 0, 0, 26);
+        sheen.setColorAt(0, QColor(255, 255, 255, 28));
+        sheen.setColorAt(1, QColor(255, 255, 255, 0));
+        painter.fillRect(QRectF(0, 0, kWidth, 26), sheen);
+
+        // 2. 左侧 48x48 圆角缩略图。
+        const QRectF thumbRect(10, 10, 48, 48);
+        QPainterPath thumbClip;
+        thumbClip.addRoundedRect(thumbRect, 9, 9);
+        painter.save();
+        painter.setClipPath(thumbClip);
+        if (!thumbnail.isNull()) painter.drawImage(thumbRect, thumbnail);
+        painter.restore();
+        painter.setPen(QColor(255, 255, 255, 42));
+        painter.drawPath(thumbClip);
+
+        // 3. 右侧文案与尺寸提示。
+        QFont titleFont = QGuiApplication::font();
+        titleFont.setPixelSize(13);
+        titleFont.setWeight(QFont::DemiBold);
+        painter.setFont(titleFont);
+        painter.setPen(QColor("#f5f8ff"));
+        painter.drawText(QRectF(68, 15, kWidth - 78, 19), Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("已复制图片"));
+
+        QFont subFont = QGuiApplication::font();
+        subFont.setPixelSize(11);
+        painter.setFont(subFont);
+        painter.setPen(QColor("#b8c6d8"));
+        const QString subtitle = QStringLiteral("左键贴图 · %1×%2").arg(pending.width()).arg(pending.height());
+        painter.drawText(QRectF(68, 36, kWidth - 78, 16), Qt::AlignLeft | Qt::AlignVCenter, subtitle);
+
+        // 4. 底部 2px 自动消失进度条（悬停时暂停）。
+        const qreal ratio = qBound(0.0, qreal(remainingMs) / kDurationMs, 1.0);
+        painter.fillRect(QRectF(14, kHeight - 3.5, (kWidth - 28) * ratio, 2),
+                         hovered ? QColor("#9cebcf") : QColor("#6de3bc"));
+
+        painter.restore();
+
+        // 5. 外框 1px 玻璃描边。
+        painter.setPen(hovered ? QColor(255, 255, 255, 88) : QColor(255, 255, 255, 60));
+        painter.drawPath(clip);
+    }
+
+private:
+    std::function<void(const QImage &)> onPin;
+    Layer *layer = nullptr;
+    QImage pending;
+    QImage thumbnail;
+    QTimer timer;
+    int remainingMs = 0;
+    bool hovered = false;
+};
+
 int main(int argc, char **argv)
 {
-    QGuiApplication app(argc,argv);
+    QGuiApplication app(argc, argv);
     if (app.platformName() != "wayland") return 1;
-    const auto image = capture();
+    const QStringList args = app.arguments();
+    const bool fromClipboard = args.contains(QStringLiteral("--clipboard"));
+    const bool watchMode = args.contains(QStringLiteral("--watch"));
+
+    if (watchMode) {
+        const auto runtime = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+        if (runtime.isEmpty()) return 1;
+        QLockFile lock(runtime + QStringLiteral("/pinshot-watch.lock"));
+        lock.setStaleLockTime(0);
+        if (!lock.tryLock()) return 0;
+
+        QGuiApplication::setQuitOnLastWindowClosed(false);
+        quint64 lastSig = 0;
+        const QImage initial = clipboardImage();
+        if (!initial.isNull()) lastSig = imageSignature(initial);
+
+        auto onCopied = [&lastSig](quint64 sig) { lastSig = sig; };
+        ClipboardToast toast([&onCopied](const QImage &img) {
+            auto *pin = new Pin(img, activeOutput(), onCopied);
+            QObject::connect(pin, &QWindow::visibleChanged, pin, [pin](bool vis) {
+                if (!vis) pin->deleteLater();
+            });
+            pin->show();
+        });
+
+        QObject::connect(KSystemClipboard::instance(), &KSystemClipboard::changed, &app,
+                         [&lastSig, &toast](QClipboard::Mode mode) {
+            if (mode != QClipboard::Clipboard) return;
+            const QImage img = clipboardImage();
+            if (img.isNull() || img.width() < 48 || img.height() < 48) return;
+            const quint64 sig = imageSignature(img);
+            if (sig == lastSig) return;
+            lastSig = sig;
+            toast.present(img, activeOutput());
+        });
+
+        return app.exec();
+    }
+
+    const auto image = fromClipboard ? clipboardImage() : capture();
     if (image.isNull()) return 0;
     Pin pin(image, activeOutput());
     pin.show();

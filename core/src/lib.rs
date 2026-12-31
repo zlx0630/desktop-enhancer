@@ -34,6 +34,12 @@ pub struct Settings {
     pub softfocusrise: bool,
     /// 拖动时微缩并沿移动方向轻微倾斜。
     pub draginset: bool,
+    /// 拖动平铺接缝调整窗口时显示实时比例胶囊。
+    pub split_pill: bool,
+    /// 顶栏标题胶囊底部显示后台下载/复制进度光丝。
+    pub task_progress: bool,
+    /// 虚拟桌面边界弹性光晕与电源插拔底边脉冲。
+    pub edge_glow: bool,
 }
 
 impl Default for Settings {
@@ -53,6 +59,9 @@ impl Default for Settings {
             screenpass: true,
             softfocusrise: true,
             draginset: true,
+            split_pill: true,
+            task_progress: true,
+            edge_glow: true,
         }
     }
 }

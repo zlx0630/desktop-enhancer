@@ -62,6 +62,55 @@ KWin.TabBoxSwitcher {
                 readonly property int stepDuration: windowList.rapid ? Math.round(motionDuration / 2) : motionDuration
                 // 只在面板创建时过渡一次。模糊遮罩保持固定，松开修饰键立即销毁面板
                 property real arrival: 1
+
+                function findClient(wId) {
+                    if (wId === undefined || wId === null) return null
+                    const list = KWin.Workspace?.stackingOrder
+                    if (!list) return null
+                    const target = String(wId)
+                    for (let i = 0; i < list.length; ++i) {
+                        const w = list[i]
+                        if (w && String(w.internalId) === target) return w
+                    }
+                    return null
+                }
+
+                function desktopBadgeFor(wId) {
+                    const desktops = KWin.Workspace?.desktops
+                    if (!desktops || desktops.length <= 1) return ""
+                    const client = findClient(wId)
+                    if (!client) return ""
+                    if (client.onAllDesktops) return qsTr("全桌面")
+                    const assigned = client.desktops
+                    if (!assigned || assigned.length === 0) return ""
+                    const idx = desktops.indexOf(assigned[0])
+                    return idx >= 0 ? qsTr("桌面 %1").arg(idx + 1) : ""
+                }
+
+                function isOtherDesktop(wId) {
+                    const desktops = KWin.Workspace?.desktops
+                    if (!desktops || desktops.length <= 1) return false
+                    const client = findClient(wId)
+                    if (!client || client.onAllDesktops) return false
+                    const assigned = client.desktops
+                    if (!assigned || assigned.length === 0) return false
+                    return assigned[0] !== KWin.Workspace.currentVirtualDesktop
+                }
+
+                function closeEntry(idx, wId) {
+                    if (idx >= 0 && typeof switcher.model?.close === "function") {
+                        switcher.model.close(idx)
+                        return
+                    }
+                    const client = findClient(wId)
+                    if (client && typeof client.closeWindow === "function") client.closeWindow()
+                }
+
+                function toggleMinimizeEntry(wId) {
+                    const client = findClient(wId)
+                    if (client) client.minimized = !client.minimized
+                }
+
                 NumberAnimation on arrival {
                     from: 0
                     to: 1
@@ -185,12 +234,16 @@ KWin.TabBoxSwitcher {
                                 width: windowList.width
                                 height: Math.max(panel.rowHeight, captionText.implicitHeight + 18)
                                 hoverEnabled: true
+                                acceptedButtons: Qt.LeftButton | Qt.MiddleButton
 
                                 Accessible.role: Accessible.ListItem
                                 Accessible.name: caption
                                 Accessible.selected: selected
 
-                                onClicked: switcher.model.activate(index)
+                                onClicked: mouse => {
+                                    if (mouse.button === Qt.MiddleButton) panel.closeEntry(index, windowId)
+                                    else switcher.model.activate(index)
+                                }
 
                                 Rectangle {
                                     anchors.fill: parent
@@ -230,6 +283,25 @@ KWin.TabBoxSwitcher {
                                     }
 
                                     Rectangle {
+                                        readonly property string badgeText: panel.isOtherDesktop(row.windowId) ? panel.desktopBadgeFor(row.windowId) : ""
+                                        visible: badgeText.length > 0
+                                        Layout.alignment: Qt.AlignVCenter
+                                        implicitWidth: deskLabel.implicitWidth + 12
+                                        implicitHeight: 20
+                                        radius: 10
+                                        color: row.selected ? Qt.alpha(selection.selectionInk, 0.14) : "#22ffffff"
+                                        border.width: 1
+                                        border.color: row.selected ? Qt.alpha(selection.selectionInk, 0.24) : "#28ffffff"
+                                        Material.GlassText {
+                                            id: deskLabel
+                                            anchors.centerIn: parent
+                                            text: parent.badgeText
+                                            font.pixelSize: 11
+                                            color: row.selected ? selection.selectionInk : "#d4dce8"
+                                        }
+                                    }
+
+                                    Rectangle {
                                         visible: row.minimized
                                         Layout.alignment: Qt.AlignVCenter
                                         implicitWidth: minLabel.implicitWidth + 12
@@ -244,6 +316,34 @@ KWin.TabBoxSwitcher {
                                             text: qsTr("已最小化")
                                             font.pixelSize: 11
                                             color: row.selected ? selection.selectionInk : "#d4dce8"
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: closeBtn
+                                        visible: row.containsMouse || row.selected
+                                        Layout.preferredWidth: 22
+                                        Layout.preferredHeight: 22
+                                        Layout.alignment: Qt.AlignVCenter
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: mouse => {
+                                            mouse.accepted = true
+                                            panel.closeEntry(row.index, row.windowId)
+                                        }
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            radius: 11
+                                            color: closeBtn.containsMouse
+                                                ? (row.selected ? Qt.alpha(selection.selectionInk, 0.26) : "#48ffffff")
+                                                : (row.selected ? Qt.alpha(selection.selectionInk, 0.10) : "#1effffff")
+                                            Material.GlassText {
+                                                anchors.centerIn: parent
+                                                anchors.verticalCenterOffset: -0.5
+                                                text: "×"
+                                                font.pixelSize: 14
+                                                color: row.selected ? selection.selectionInk : "#dce6f2"
+                                            }
                                         }
                                     }
                                 }
@@ -331,6 +431,50 @@ KWin.TabBoxSwitcher {
                             enabled: false
                         }
 
+                        Rectangle {
+                            readonly property string badge: panel.desktopBadgeFor(windowList.currentItem?.windowId)
+                            visible: preview.active && badge.length > 0
+                            anchors.top: preview.top
+                            anchors.right: preview.right
+                            anchors.margins: 10
+                            implicitWidth: previewDeskLabel.implicitWidth + 16
+                            implicitHeight: 24
+                            radius: 12
+                            color: "#c2141a22"
+                            border.width: 1
+                            border.color: "#3cffffff"
+                            enabled: false
+                            Material.GlassText {
+                                id: previewDeskLabel
+                                anchors.centerIn: parent
+                                text: parent.badge
+                                font.pixelSize: 11
+                                font.weight: Font.Medium
+                                color: "#edf3fb"
+                            }
+                        }
+
+                        Rectangle {
+                            visible: preview.active
+                            anchors.right: preview.right
+                            anchors.bottom: preview.bottom
+                            anchors.margins: 10
+                            implicitWidth: hintLabel.implicitWidth + 16
+                            implicitHeight: 22
+                            radius: 11
+                            color: "#b012171e"
+                            border.width: 1
+                            border.color: "#28ffffff"
+                            enabled: false
+                            Material.GlassText {
+                                id: hintLabel
+                                anchors.centerIn: parent
+                                text: qsTr("W 关闭 · M 最小化 · 中键关闭")
+                                font.pixelSize: 11
+                                color: "#9fb0c6"
+                            }
+                        }
+
                         Kirigami.Icon {
                             anchors.centerIn: parent
                             width: 44
@@ -347,6 +491,12 @@ KWin.TabBoxSwitcher {
                     if ((backward || forward) && windowList.count > 0) {
                         const offset = backward ? -1 : 1;
                         switcher.currentIndex = (switcher.currentIndex + offset + windowList.count) % windowList.count;
+                        event.accepted = true;
+                    } else if ((event.key === Qt.Key_W || event.key === Qt.Key_Delete) && windowList.count > 0) {
+                        panel.closeEntry(switcher.currentIndex, windowList.currentItem?.windowId);
+                        event.accepted = true;
+                    } else if (event.key === Qt.Key_M && windowList.count > 0) {
+                        panel.toggleMinimizeEntry(windowList.currentItem?.windowId);
                         event.accepted = true;
                     }
                 }

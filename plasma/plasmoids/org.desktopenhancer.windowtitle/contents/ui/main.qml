@@ -119,6 +119,8 @@ PlasmoidItem {
             return Math.min(width, Math.max(0, edge - left - 8))
         }
         windowRevision: titleModel.windowRevision
+        taskProgress: titleModel.taskProgress
+        taskProgressOwn: titleModel.taskProgressOwn
         iconSource: titleModel.available ? titleModel.icon : activity.icon
         iconSize: root.cfg.customSize
         fontSize: root.cfg.fontSize

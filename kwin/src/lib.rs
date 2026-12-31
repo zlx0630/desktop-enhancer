@@ -9,6 +9,7 @@ mod ffi {
         follow_pointer: bool,
         raise_on_move: bool,
         fit_margins: bool,
+        split_pill: bool,
     }
     /// 逻辑像素坐标，允许负值与分数缩放。
     #[derive(Clone, Copy, Default, Debug, PartialEq)]
@@ -65,6 +66,7 @@ fn options() -> Options {
         follow_pointer: s.follow_pointer,
         raise_on_move: s.raise_on_move,
         fit_margins: s.fit_margins,
+        split_pill: s.split_pill,
     }
 }
 

@@ -24,6 +24,7 @@ class LayoutRules : public QObject {
     Q_PROPERTY(bool followPointer READ followPointer CONSTANT)
     Q_PROPERTY(bool raiseOnMove READ raiseOnMove CONSTANT)
     Q_PROPERTY(bool fitMargins READ fitMargins CONSTANT)
+    Q_PROPERTY(bool splitPill READ splitPill CONSTANT)
     Q_PROPERTY(int paletteVersion READ paletteVersion NOTIFY paletteChanged)
 public:
     LayoutRules() {
@@ -42,6 +43,7 @@ public:
     bool followPointer() const { return options.follow_pointer; }
     bool raiseOnMove() const { return options.raise_on_move; }
     bool fitMargins() const { return options.fit_margins; }
+    bool splitPill() const { return options.split_pill; }
     int paletteVersion() const { return version; }
 
     Q_INVOKABLE QColor accent(const QString &screen) const {

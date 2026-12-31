@@ -6,6 +6,8 @@ mod ffi {
         show_title: bool,
         /// 是否让主屏时钟接管普通通知。
         message_island: bool,
+        /// 是否在顶栏标题胶囊底部显示后台下载/复制进度光丝。
+        task_progress: bool,
     }
     extern "Rust" {
         fn options_path() -> String;
@@ -26,5 +28,6 @@ fn load_options() -> ffi::Options {
     ffi::Options {
         show_title: settings.show_title,
         message_island: settings.message_island,
+        task_progress: settings.task_progress,
     }
 }

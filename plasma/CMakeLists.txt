@@ -1,4 +1,4 @@
-find_package(Qt6 6.9 REQUIRED COMPONENTS Concurrent Gui Qml Quick)
+find_package(Qt6 6.9 REQUIRED COMPONENTS Concurrent DBus Gui Qml Quick)
 find_package(KF6Config REQUIRED)
 find_package(KWayland REQUIRED)
 find_package(LibTaskManager REQUIRED)
@@ -9,7 +9,7 @@ add_library(desktop_plasma_runtime SHARED qt/TaskSource.cpp qt/WindowTitle.cpp q
 add_dependencies(desktop_plasma_runtime rust_core)
 target_include_directories(desktop_plasma_runtime PRIVATE "${RUST_TARGET}/cxxbridge")
 target_link_libraries(desktop_plasma_runtime PUBLIC Qt6::Qml PW::LibTaskManager
-    PRIVATE Qt6::Gui "${RUST_TARGET}/release/libdesktop_plasma.a" ${CMAKE_DL_LIBS})
+    PRIVATE Qt6::DBus Qt6::Gui "${RUST_TARGET}/release/libdesktop_plasma.a" ${CMAKE_DL_LIBS})
 install(TARGETS desktop_plasma_runtime LIBRARY DESTINATION lib/desktop-enhancer)
 
 # 使用相对路径加载共享库，旧的面板组件编号、配置和布局可继续使用。

@@ -8,11 +8,12 @@ W.Window {
     visible: reveal > 0.01
 
     color: "transparent"
-    width: dots.width + 34
-    height: 32
+    width: Math.max(dots.width + 78, 128)
+    height: 34
 
-    // 每次切换桌面时更新索引，避免取到另一块屏幕的当前桌面。
+    // 每次切换桌面时更新索引与占用状态，零轮询。
     property int selectedIndex: 0
+    property var occupied: []
     property real reveal: 0
     Behavior on reveal {
         NumberAnimation { duration: 140; easing.type: Easing.OutQuint }
@@ -24,10 +25,34 @@ W.Window {
     function indicate(current, screen) {
         // 1. 总览已展示桌面位置，无需重复提示。
         if (!screen || Workspace.isEffectActive("overview")) return
-        const area = Workspace.clientArea(KWin.MaximizeArea, screen, current)
-        const nextIndex = Workspace.desktops.indexOf(current)
+        const desktops = Workspace.desktops
+        const count = desktops.length
+        const nextIndex = desktops.indexOf(current)
         if (nextIndex >= 0) selectedIndex = nextIndex
-        // 2. 按目标工作区定位，提示不占用鼠标和键盘焦点。
+
+        // 2. 仅在切桌面事件发生时扫描一次窗口占用状态。
+        const busy = new Array(count).fill(false)
+        const windows = Workspace.stackingOrder
+        if (windows) {
+            for (let i = 0; i < windows.length; ++i) {
+                const w = windows[i]
+                if (!w || w.desktopWindow || w.dock || w.skipPager || w.skipTaskbar || w.popupWindow) continue
+                if (w.onAllDesktops) {
+                    busy.fill(true)
+                    break
+                }
+                const list = w.desktops
+                if (!list) continue
+                for (let j = 0; j < list.length; ++j) {
+                    const idx = desktops.indexOf(list[j])
+                    if (idx >= 0) busy[idx] = true
+                }
+            }
+        }
+        occupied = busy
+
+        // 3. 按目标工作区定位，提示不占用鼠标和键盘焦点。
+        const area = Workspace.clientArea(KWin.MaximizeArea, screen, current)
         x = Math.round(area.x + (area.width - width) / 2)
         y = area.y + area.height - height - 48
         reveal = 1
@@ -42,47 +67,86 @@ W.Window {
     }
     Timer {
         id: hideTimer
-        interval: 600
+        interval: 650
         onTriggered: osd.reveal = 0
     }
     Rectangle {
         anchors.fill: parent
         radius: height / 2
-        color: "#e51b1b1b"
-        border.color: "#45ffffff"
+        gradient: Gradient {
+            GradientStop { position: 0; color: "#e619222d" }
+            GradientStop { position: 1; color: "#d811161e" }
+        }
+        border.width: 1
+        border.color: "#40ffffff"
         opacity: osd.reveal
         scale: 0.92 + 0.08 * osd.reveal
-        Item {
-            id: dots
+        Row {
             anchors.centerIn: parent
-            width: Math.max(0, Workspace.desktops.length * 17 - 9)
-            height: 8
-            Row {
-                anchors.fill: parent
-                spacing: 9
-                Repeater {
-                    model: Workspace.desktops.length
+            spacing: 12
+            Item {
+                id: dots
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.max(0, Workspace.desktops.length * 17 - 9)
+                height: 12
+                Row {
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 9
+                    Repeater {
+                        model: Workspace.desktops.length
+                        Rectangle {
+                            required property int index
+                            readonly property bool hasWindow: !!(osd.occupied && osd.occupied[index])
+                            width: 8
+                            height: 8
+                            radius: 4
+                            // 有窗口的桌面显示实心亮圆点，空桌面显示细腻空心环。
+                            color: hasWindow ? "#9effffff" : "#1effffff"
+                            border.width: hasWindow ? 0 : 1
+                            border.color: "#52ffffff"
+                        }
+                    }
+                }
+                // 活动桌面液态白滴：前缘快、后缘缓追，切桌面时自动拉伸滑渡。
+                Item {
+                    id: droplet
+                    readonly property real targetX: osd.selectedIndex * 17
+                    property real leadingX: targetX
+                    property real trailingX: targetX
+                    Behavior on leadingX { NumberAnimation { duration: 115; easing.type: Easing.OutQuint } }
+                    Behavior on trailingX { NumberAnimation { duration: 185; easing.type: Easing.OutCubic } }
+                    x: Math.min(leadingX, trailingX)
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 8 + Math.abs(leadingX - trailingX)
+                    height: 8
                     Rectangle {
-                        width: 8
-                        height: 8
+                        anchors.centerIn: parent
+                        width: parent.width + 4
+                        height: 12
+                        radius: 6
+                        color: "#ffffff"
+                        opacity: 0.26
+                    }
+                    Rectangle {
+                        anchors.fill: parent
                         radius: 4
-                        color: "#58ffffff"
+                        color: "#ffffff"
                     }
                 }
             }
-            // 活动桌面液态白滴：前缘快、后缘缓追，切桌面时自动拉伸滑渡。
             Rectangle {
-                id: droplet
-                readonly property real targetX: osd.selectedIndex * 17
-                property real leadingX: targetX
-                property real trailingX: targetX
-                Behavior on leadingX { NumberAnimation { duration: 115; easing.type: Easing.OutQuint } }
-                Behavior on trailingX { NumberAnimation { duration: 185; easing.type: Easing.OutCubic } }
-                x: Math.min(leadingX, trailingX)
-                width: 8 + Math.abs(leadingX - trailingX)
-                height: 8
-                radius: 4
-                color: "#ffffff"
+                anchors.verticalCenter: parent.verticalCenter
+                width: 1
+                height: 12
+                color: "#28ffffff"
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: (osd.selectedIndex + 1) + "/" + Math.max(1, Workspace.desktops.length)
+                color: "#d2dfef"
+                font.pixelSize: 11
+                font.weight: Font.Medium
+                font.features: ({ "tnum": 1 })
             }
         }
     }

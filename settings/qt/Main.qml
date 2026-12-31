@@ -49,6 +49,7 @@ ApplicationWindow {
     property bool saving: false
     property real confirmSweep: 0
     property string errorText: ""
+    property string previewFeedback: ""
     property int page: 0
     readonly property bool dirty: JSON.stringify(saved) !== JSON.stringify(draft)
     readonly property var pages: [
@@ -58,11 +59,14 @@ ApplicationWindow {
             ["follow_pointer","鼠标跟随移屏","使用 Meta + Shift + 方向键时将指针移到窗口中心"],
             ["raise_on_move","移屏后置前","仅在目标窗口被遮挡时调整层级"],
             ["tilecorners","分屏拼接圆角","平铺接缝与交点动态收拢内角，关闭后回退原生窗口边缘"],
+            ["split_pill","分屏比例提示","拖动平铺接缝调整窗口时显示实时比例胶囊"],
             ["desktopdots","虚拟桌面圆点","切换虚拟桌面时在屏幕下方显示液态白滴指示器"]
         ]},
         {title:"顶部面板", icon:"M3 5h18v14H3zM3 10h18M11 7.5h2", sub:"保留两块屏幕各自的面板布局", rows:[
             ["show_title","分屏窗口标题","分别显示每块屏幕当前桌面上最近使用的窗口"],
+            ["task_progress","后台任务进度光丝","浏览器下载或文件复制时在顶栏标题底部显示细腻进度光丝"],
             ["message_island","消息灵动岛","主屏时钟显示消息预览，关闭后使用系统通知"],
+            ["pinshot_watch","剪贴板截图浮窗预览","复制图片后在右下角弹出 3.5 秒轻浮窗，左键一键贴图"],
             ["blur","背景模糊","控制 KDE 全局毛玻璃效果，包括顶栏与消息中心"],
             ["optics","液态玻璃光学折射","采样背景实时折射并自适应字色，同步输入法与顶栏视效"]
         ]},
@@ -70,6 +74,7 @@ ApplicationWindow {
             ["magiclamp","顶栏神灯","从顶栏图标展开被遮挡的窗口，最小化和还原沿同一路径播放"],
             ["appflow","任务图标展开","新建窗口从顶栏图标位置等比展开，关闭时原位柔化收起"],
             ["tileglide","最大化与分屏变形","最大化、还原和快捷键平铺时平滑补间窗口位置与尺寸"],
+            ["edge_glow","边缘与电源光效","切到首末虚拟桌面时触发侧边回弹光晕，插拔电源时底边轻脉冲"],
             ["draginset","拖动微倾","拖动时轻微收缩，随横向速度倾斜，停下回正，松开恢复大小"],
             ["screenpass","跨屏接力","快捷键移屏时平滑过渡，手动拖过屏幕交界时轻微提亮"],
             ["softfocusrise","焦点提亮","获得焦点的窗口短暂提亮"],
@@ -425,6 +430,54 @@ ApplicationWindow {
                                 }
                             }
                         }
+                    }
+                    InsetGlass {
+                        visible: app.page === 2
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Math.max(72, previewRow.implicitHeight + 24)
+                        color: "#125fe5ce"
+                        revealHost: options
+                        revealPoint: cardReveal.point.position
+                        revealActive: cardReveal.hovered
+                        revealColor: app.accent
+                        RowLayout {
+                            id: previewRow
+                            anchors.fill: parent
+                            anchors.leftMargin: 18
+                            anchors.rightMargin: 16
+                            spacing: 12
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 4
+                                Text {
+                                    text: "光效实时试播"
+                                    color: app.primary
+                                    font.pixelSize: 15
+                                    font.weight: Font.Medium
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    text: app.previewFeedback || "依次触发左边界光晕、右边界光晕与底部电源脉冲"
+                                    color: app.previewFeedback ? app.accent : app.secondary
+                                    font.pixelSize: 13
+                                }
+                            }
+                            ActionButton {
+                                objectName: "previewOptics"
+                                text: "试播光效"
+                                onClicked: {
+                                    app.backend.previewOptics?.()
+                                    app.previewFeedback = "已触发边缘光效预览"
+                                    previewReset.restart()
+                                }
+                            }
+                        }
+                    }
+                    Timer {
+                        id: previewReset
+                        interval: 2200
+                        onTriggered: app.previewFeedback = ""
                     }
                     InsetGlass {
                         visible: app.page === 3 && !!(app.saved?.system?.power_profile || app.saved?.system?.legion_service)

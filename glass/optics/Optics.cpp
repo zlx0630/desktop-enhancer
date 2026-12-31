@@ -22,13 +22,18 @@
 #include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
 #include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
+#include <QFileSystemWatcher>
 #include <QGuiApplication>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPointer>
 #include <QRegion>
 #include <QScopedValueRollback>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QWindow>
 #include <algorithm>
@@ -326,6 +331,10 @@ class Optics final : public OffscreenEffect {
     QHash<LogicalOutput *, PortalSide> portals;
     WindowEdges::Clock::time_point lastPortalAt{};
     quint64 portalDraws = 0;
+    bool edgeGlowEnabled = true;
+    int previewStep = 0;
+    QString optionsPath;
+    QFileSystemWatcher optionsWatcher;
     quint64 expanding = 0;
     quint64 collapsing = 0;
     Frame *current = nullptr;
@@ -356,6 +365,16 @@ public:
         session.connect(QStringLiteral("org.desktopenhancer.Desktop.Settings"), QStringLiteral("/DesktopEnhancer"),
                         QStringLiteral("org.desktopenhancer.Desktop.Optics"), QStringLiteral("TextAreas"),
                         this, SLOT(settingsLayout(uint,QList<int>)));
+        session.connect(QStringLiteral("org.desktopenhancer.Desktop.Settings"), QStringLiteral("/DesktopEnhancer"),
+                        QStringLiteral("org.desktopenhancer.Desktop.Optics"), QStringLiteral("PreviewEdge"),
+                        this, SLOT(previewEdge()));
+        const auto configDir = QStandardPaths::writableLocation(QStandardPaths::ConfigLocation);
+        if (!configDir.isEmpty()) {
+            optionsPath = configDir + QStringLiteral("/desktop-enhancer.json");
+            connect(&optionsWatcher, &QFileSystemWatcher::fileChanged, this, &Optics::reloadEdgeOptions);
+            connect(&optionsWatcher, &QFileSystemWatcher::directoryChanged, this, &Optics::reloadEdgeOptions);
+            reloadEdgeOptions();
+        }
         connect(effects, &EffectsHandler::screenRemoved, this, [this](LogicalOutput *output) {
             trayLinks.remove(output->name());
             panelSections.remove(output->name());
@@ -364,7 +383,7 @@ public:
         connect(effects, &EffectsHandler::windowActivated, this, [this] { syncPanelFocus(); });
         connect(effects, &EffectsHandler::desktopChanged, this,
                 [this](VirtualDesktop *oldDesktop, VirtualDesktop *newDesktop, EffectWindow *, LogicalOutput *output) {
-            if (!oldDesktop || !newDesktop || oldDesktop == newDesktop || effects->isScreenLocked()) return;
+            if (!edgeGlowEnabled || !oldDesktop || !newDesktop || oldDesktop == newDesktop || effects->isScreenLocked()) return;
             const auto list = effects->desktops();
             if (list.size() < 2) return;
             const int oldIdx = list.indexOf(oldDesktop);
@@ -1063,8 +1082,58 @@ private Q_SLOTS:
         else if (invalid.contains("Colors")) readPalette();
     }
 
+    void reloadEdgeOptions() {
+        if (optionsPath.isEmpty()) return;
+        if (!optionsWatcher.files().contains(optionsPath)) {
+            const auto dir = QFileInfo(optionsPath).absolutePath();
+            if (optionsWatcher.addPath(optionsPath)) {
+                if (optionsWatcher.directories().contains(dir)) optionsWatcher.removePath(dir);
+            } else if (!optionsWatcher.directories().contains(dir)) {
+                optionsWatcher.addPath(dir);
+            }
+        }
+        QFile file(optionsPath);
+        if (!file.open(QIODevice::ReadOnly)) {
+            edgeGlowEnabled = true;
+            return;
+        }
+        const auto doc = QJsonDocument::fromJson(file.readAll());
+        if (doc.isObject() && doc.object().contains(QLatin1String("edge_glow"))) {
+            edgeGlowEnabled = doc.object().value(QLatin1String("edge_glow")).toBool(true);
+        } else {
+            edgeGlowEnabled = true;
+        }
+    }
+
+    void previewEdge() {
+        if (effects->isScreenLocked()) return;
+        LogicalOutput *target = effects->activeScreen();
+        if (!target) return;
+        const Rect geo = target->geometry();
+        const int mode = previewStep++ % 3;
+        const auto now = WindowEdges::Clock::now();
+        if (mode == 2) {
+            // 底部电源脉冲预览（翡翠绿）
+            const int thick = 22;
+            const int span = std::clamp(int(geo.width() * 0.56), 240, geo.width());
+            const Rect rect(geo.x() + (geo.width() - span) / 2, geo.bottom() - thick, span, thick);
+            portals.insert(target, {rect, 2.0f, QVector3D(0.42f, 0.92f, 0.70f), now, 520.0f});
+            effects->addRepaint(rect);
+        } else {
+            // 左右虚拟桌面边界弹性光晕预览（壁纸主色）
+            const bool atStart = (mode == 0);
+            const int thick = 22;
+            const int span = std::clamp(int(geo.height() * 0.52), 180, geo.height());
+            const int y = geo.y() + (geo.height() - span) / 2;
+            const Rect rect(atStart ? geo.left() : geo.right() - thick, y, thick, span);
+            const QVector3D tint = accents.value(target->name(), QVector3D(0.49f, 0.78f, 1.0f));
+            portals.insert(target, {rect, atStart ? -1.0f : 1.0f, tint, now, 420.0f});
+            effects->addRepaint(rect);
+        }
+    }
+
     void upowerChanged(const QString &iface, const QVariantMap &changed, const QStringList &) {
-        if (iface != QLatin1String("org.freedesktop.UPower")
+        if (!edgeGlowEnabled || iface != QLatin1String("org.freedesktop.UPower")
             || !changed.contains(QStringLiteral("OnBattery"))
             || effects->isScreenLocked()) return;
         const bool onBattery = changed.value(QStringLiteral("OnBattery")).toBool();

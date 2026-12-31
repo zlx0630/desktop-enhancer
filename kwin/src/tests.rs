@@ -32,6 +32,7 @@ fn padding_protects_manual_overrides() {
         follow_pointer: true,
         raise_on_move: true,
         fit_margins: true,
+        split_pill: true,
     };
     for old in [0., 4., 6., 8.] {
         assert_eq!(padding(&options, old), 5.);

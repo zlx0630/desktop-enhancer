@@ -9,7 +9,7 @@ QtObject {
         fullScreen: !!Workspace.activeWindow?.fullScreen
     }
     property CrossScreen cross: CrossScreen { rules: root.rules }
-    property Tiles tiles: Tiles { rules: root.rules }
+    property Tiles tiles: Tiles { rules: root.rules; splitPillEnabled: root.rules.splitPill }
     property JetBrainsDesktops projects: JetBrainsDesktops {}
 
     /**

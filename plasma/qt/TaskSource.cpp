@@ -1,7 +1,9 @@
 #include "TaskSource.h"
 #include "desktop-plasma/src/settings.rs.h"
 
+#include <QDBusConnection>
 #include <QFileInfo>
+#include <algorithm>
 
 #include <QCoreApplication>
 #include <QQmlEngine>
@@ -35,10 +37,63 @@ TaskSource::TaskSource() {
     connect(&watcher, &QFileSystemWatcher::fileChanged, this, &TaskSource::reloadSettings);
     connect(&watcher, &QFileSystemWatcher::directoryChanged, this, &TaskSource::reloadSettings);
     reloadSettings();
+
+    // 4. 订阅 Unity LauncherEntry 进度信号（Chrome/Dolphin 等），无总线时静默跳过。
+    auto session = QDBusConnection::sessionBus();
+    if (session.isConnected()) {
+        session.connect(QString(), QString(),
+                        QStringLiteral("com.canonical.Unity.LauncherEntry"),
+                        QStringLiteral("Update"),
+                        this, SLOT(onLauncherUpdate(QString,QVariantMap)));
+    }
+}
+
+QString TaskSource::normalizeAppId(const QString &raw) {
+    QString id = raw.trimmed().toLower();
+    if (id.startsWith(QLatin1String("application://"))) id = id.mid(14);
+    if (id.endsWith(QLatin1String(".desktop"))) id.chop(8);
+    return id;
+}
+
+double TaskSource::progressForApp(const QString &appId, bool &own) const {
+    own = false;
+    if (!showTaskProgress || appProgress.isEmpty()) return -1.0;
+    const QString key = normalizeAppId(appId);
+    if (!key.isEmpty()) {
+        const auto it = appProgress.constFind(key);
+        if (it != appProgress.cend()) {
+            own = true;
+            return it.value();
+        }
+    }
+    double best = -1.0;
+    for (auto it = appProgress.cbegin(); it != appProgress.cend(); ++it) {
+        if (it.value() > best) best = it.value();
+    }
+    return best;
+}
+
+void TaskSource::onLauncherUpdate(const QString &appUri, const QVariantMap &properties) {
+    const QString key = normalizeAppId(appUri);
+    if (key.isEmpty()) return;
+    const bool visible = properties.value(QStringLiteral("progress-visible")).toBool();
+    const double raw = properties.value(QStringLiteral("progress")).toDouble();
+    bool changed = false;
+    if (visible && raw > 0.0 && raw < 1.0) {
+        const double value = std::clamp(raw, 0.0, 1.0);
+        auto it = appProgress.find(key);
+        if (it == appProgress.end() || std::abs(it.value() - value) >= 0.002) {
+            appProgress.insert(key, value);
+            changed = true;
+        }
+    } else if (properties.contains(QStringLiteral("progress-visible")) || properties.contains(QStringLiteral("progress"))) {
+        changed = appProgress.remove(key) > 0;
+    }
+    if (changed) emit taskProgressChanged();
 }
 
 /**
- * 重新绑定被原子替换的文件，并从同一份配置分别更新两个组件的开关。
+ * 重新绑定被原子替换的文件，并从同一份配置分别更新各个组件的开关。
  */
 void TaskSource::reloadSettings() {
     // 1. 先恢复监听再读取，连续保存时不会漏掉最新配置。
@@ -60,5 +115,10 @@ void TaskSource::reloadSettings() {
     if (showIsland != settings.message_island) {
         showIsland = settings.message_island;
         emit islandEnabledChanged();
+    }
+    if (showTaskProgress != settings.task_progress) {
+        showTaskProgress = settings.task_progress;
+        emit taskProgressEnabledChanged();
+        emit taskProgressChanged();
     }
 }

@@ -25,6 +25,8 @@ class WindowTitle : public QObject {
     Q_PROPERTY(bool expanded READ expanded NOTIFY expandedChanged)
     Q_PROPERTY(bool available READ available NOTIFY changed)
     Q_PROPERTY(uint windowRevision READ windowRevision NOTIFY changed)
+    Q_PROPERTY(double taskProgress READ taskProgress NOTIFY progressChanged)
+    Q_PROPERTY(bool taskProgressOwn READ taskProgressOwn NOTIFY progressChanged)
 public:
     WindowTitle() {
         // 1. 桌面和活动由 KDE 同步，保留独立窗口以区分同一应用的多个实例。
@@ -34,6 +36,8 @@ public:
             scheduleSelection();
             emit settingsChanged();
         });
+        connect(source.get(), &TaskSource::taskProgressChanged, this, &WindowTitle::updateProgress);
+        connect(source.get(), &TaskSource::taskProgressEnabledChanged, this, &WindowTitle::updateProgress);
         if (enabled()) tasks.setSourceModel(taskSource());
         tasks.setFilterByScreen(true);
         tasks.setFilterByVirtualDesktop(true);
@@ -82,6 +86,8 @@ public:
     QVariant icon() const { return decoration; }
     bool available() const { return shown.isValid(); }
     bool expanded() const { return hasExpanded; }
+    double taskProgress() const { return curProgress; }
+    bool taskProgressOwn() const { return curProgressOwn; }
     bool glassEnabled() const { return glass; }
     void setGlassEnabled(bool value) {
         if (glass == value) return;
@@ -157,6 +163,7 @@ signals:
     void glassEnabledChanged();
     void changed();
     void screenChanged();
+    void progressChanged();
 
 private:
     /** 同一轮内的移屏、焦点或模型变化优先于已排队的标题更新。 */
@@ -290,6 +297,19 @@ private:
         text = caption;
         decoration = icon;
         emit changed();
+        updateProgress();
+    }
+
+    /** 刷新当前窗口或后台应用的 Unity LauncherEntry 进度。 */
+    void updateProgress() {
+        QString appId = shown.isValid() ? shown.data(Role::AppId).toString() : QString();
+        if (appId.isEmpty() && shown.isValid()) appId = shown.data(Role::StorageId).toString();
+        bool own = false;
+        const double next = source->progressForApp(appId, own);
+        if (qFuzzyCompare(curProgress + 2.0, next + 2.0) && curProgressOwn == own) return;
+        curProgress = next;
+        curProgressOwn = own;
+        emit progressChanged();
     }
 
     /**
@@ -311,6 +331,8 @@ private:
     bool wasAvailable = false;
     bool glass = false;
     bool hasExpanded = false;
+    double curProgress = -1.0;
+    bool curProgressOwn = false;
     /**
      * 本屏当前窗口的切换序号，仅用于 QML 判断是否播放标题过渡。
      */

@@ -1,5 +1,7 @@
 #include "../../glass/TextPublisher.h"
 #include <KWindowEffects>
+#include <QDBusConnection>
+#include <QDBusMessage>
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
@@ -38,6 +40,17 @@ public:
                       QStringList{changes.isEmpty() ? "--read" : "--apply"});
         if (!changes.isEmpty()) process.write(QJsonDocument::fromVariant(changes).toJson(QJsonDocument::Compact));
         process.closeWriteChannel();
+    }
+    /**
+     * 向 KWin 光学插件发送一次预览信号，依次试播左/右桌面边界光晕与底部电源脉冲。
+     */
+    Q_INVOKABLE void previewOptics() {
+        auto session = QDBusConnection::sessionBus();
+        if (!session.isConnected()) return;
+        session.send(QDBusMessage::createSignal(
+            QStringLiteral("/DesktopEnhancer"),
+            QStringLiteral("org.desktopenhancer.Desktop.Optics"),
+            QStringLiteral("PreviewEdge")));
     }
 signals:
     void completed(const QVariantMap &values, const QString &error);

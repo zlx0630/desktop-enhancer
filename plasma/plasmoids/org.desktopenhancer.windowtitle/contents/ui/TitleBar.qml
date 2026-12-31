@@ -21,6 +21,30 @@ Item {
      */
     property int windowRevision: 0
     /**
+     * 后台下载/复制进度（0..1），负数表示当前无活动任务。
+     */
+    property real taskProgress: -1
+    property bool taskProgressOwn: false
+    property real filamentRatio: 0
+    property bool filamentCompleting: false
+    property bool filamentOwn: false
+    onTaskProgressChanged: {
+        if (taskProgress >= 0) {
+            filamentFinish.stop()
+            filamentCompleting = false
+            filamentOwn = taskProgressOwn
+            filamentRatio = Math.max(0.02, Math.min(1, taskProgress))
+        } else if (filamentRatio >= 0.90 && visible && enabled && transitionDuration > 0) {
+            filamentCompleting = true
+            filamentRatio = 1
+            filamentFinish.restart()
+        } else {
+            filamentFinish.stop()
+            filamentCompleting = false
+            filamentRatio = 0
+        }
+    }
+    /**
      * 当前已经绘制的窗口序号，首次加载时直接显示标题。
      */
     property int displayedRevision: -1
@@ -101,6 +125,35 @@ Item {
             objectName: "incomingTitle"
             y: 4 * (1 - bar.progress)
             opacity: bar.progress
+        }
+        // 底部后台任务进度光丝：使用中等明度青/蓝色，避免亮壁纸下被 ink.frag 误判为白字反色。
+        Rectangle {
+            id: progressFilament
+            anchors.left: parent.left
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 1
+            height: 2
+            radius: 1
+            width: Math.round(parent.width * bar.filamentRatio)
+            color: bar.filamentOwn ? "#2f9e82" : "#4589b8"
+            opacity: bar.filamentCompleting ? 0 : (bar.taskProgress >= 0 ? (bar.filamentOwn ? 0.78 : 0.50) : 0)
+            visible: opacity > 0 || width > 0 && bar.filamentCompleting
+            Behavior on width {
+                enabled: bar.transitionDuration > 0
+                NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+            }
+            Behavior on opacity {
+                enabled: bar.transitionDuration > 0
+                NumberAnimation { duration: 360; easing.type: Easing.OutCubic }
+            }
+        }
+    }
+    Timer {
+        id: filamentFinish
+        interval: 380
+        onTriggered: {
+            bar.filamentCompleting = false
+            bar.filamentRatio = 0
         }
     }
 
