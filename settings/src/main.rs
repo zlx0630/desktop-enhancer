@@ -51,8 +51,6 @@ struct Profile {
     tileglide: bool,
     /// 虚拟桌面切换液态圆点指示器开关。
     desktopdots: bool,
-    /// 剪贴板图片浮窗监听服务开关。
-    pinshot_watch: bool,
     /// 只读系统状态，不参与乐观锁比对。
     system: SystemStatus,
 }
@@ -108,9 +106,6 @@ impl Profile {
             appflow: read_key("Plugins", "appflowEnabled", "false")?,
             tileglide: read_key("Plugins", "tileglideEnabled", "false")?,
             desktopdots: read_key("Plugins", "desktopdotsEnabled", "false")?,
-            pinshot_watch: run("systemctl", &["--user", "is-active", "pinshot-watch.service"])
-                .map(|s| s == "active")
-                .unwrap_or(false),
             system: SystemStatus::read(),
         })
     }
@@ -127,8 +122,7 @@ impl Profile {
             "tilecorners": self.tilecorners,
             "appflow": self.appflow,
             "tileglide": self.tileglide,
-            "desktopdots": self.desktopdots,
-            "pinshot_watch": self.pinshot_watch
+            "desktopdots": self.desktopdots
         })
     }
 
@@ -185,7 +179,6 @@ impl Profile {
             appflow: serde_json::from_value(next["appflow"].clone())?,
             tileglide: serde_json::from_value(next["tileglide"].clone())?,
             desktopdots: serde_json::from_value(next["desktopdots"].clone())?,
-            pinshot_watch: serde_json::from_value(next["pinshot_watch"].clone())?,
             system: self.system.clone(),
         })
     }
@@ -300,21 +293,6 @@ impl Profile {
         }
         if self.desktopdots != old.desktopdots {
             apply_desktop_dots(self.desktopdots)?;
-        }
-        if self.pinshot_watch != old.pinshot_watch {
-            run(
-                "systemctl",
-                &[
-                    "--user",
-                    if self.pinshot_watch {
-                        "enable"
-                    } else {
-                        "disable"
-                    },
-                    "--now",
-                    "pinshot-watch.service",
-                ],
-            )?;
         }
         Ok(())
     }
@@ -588,7 +566,6 @@ mod tests {
             appflow: true,
             tileglide: true,
             desktopdots: true,
-            pinshot_watch: true,
             system: SystemStatus {
                 power_profile: "power-saver".into(),
                 legion_service: "active".into(),
@@ -608,7 +585,6 @@ mod tests {
         next["appflow"] = false.into();
         next["tileglide"] = false.into();
         next["desktopdots"] = false.into();
-        next["pinshot_watch"] = false.into();
         next["options"]["split_pill"] = false.into();
         next["options"]["task_progress"] = false.into();
         next["options"]["edge_glow"] = false.into();
@@ -623,7 +599,6 @@ mod tests {
                 && !after.appflow
                 && !after.tileglide
                 && !after.desktopdots
-                && !after.pinshot_watch
                 && !after.options.split_pill
                 && !after.options.task_progress
                 && !after.options.edge_glow

@@ -10,7 +10,7 @@ Item {
         property int previews: 0
         function previewOptics() { previews += 1 }
         function request(changes) {
-            const values={radius:12,inactive:12,blur:true,magiclamp:true,optics:true,tilecorners:true,appflow:true,tileglide:true,desktopdots:true,pinshot_watch:true,
+            const values={radius:12,inactive:12,blur:true,magiclamp:true,optics:true,tilecorners:true,appflow:true,tileglide:true,desktopdots:true,
                 system:{power_profile:"power-saver",legion_service:"active"},options:{
                 gap:6, previous_gap:6, tiling:true, follow_pointer:true, fit_margins:true, raise_on_move:true,
                 show_title:true, message_island:true, draginset:true, screenpass:true, softfocusrise:true,
@@ -40,7 +40,7 @@ Item {
                 mouseClick(button)
                 verify(!button.checked)
             }
-            for (const [page, key] of [[0, "tilecorners"], [0, "split_pill"], [0, "desktopdots"], [1, "task_progress"], [1, "pinshot_watch"], [1, "optics"], [2, "appflow"], [2, "tileglide"], [2, "edge_glow"]]) {
+            for (const [page, key] of [[0, "tilecorners"], [0, "split_pill"], [0, "desktopdots"], [1, "task_progress"], [1, "optics"], [2, "appflow"], [2, "tileglide"], [2, "edge_glow"]]) {
                 win.page = page
                 wait(30)
                 const button = findChild(win.contentItem, key)
@@ -84,7 +84,6 @@ Item {
             verify(!win.saved.tilecorners)
             verify(!win.saved.options.split_pill)
             verify(!win.saved.options.task_progress)
-            verify(!win.saved.pinshot_watch)
             verify(!win.saved.optics)
             verify(!win.saved.appflow)
             verify(!win.saved.tileglide)
