@@ -275,7 +275,7 @@ Material.LiquidGlass {
             height: copy.height + 24
             radius: 16
             // 展开阅读时保留本屏主色，指针从正文移到展开按钮时保持同一片高光。
-            color: expanded ? center.accent : (hit.containsMouse || expandHit.containsMouse) ? Qt.alpha(center.marker, 0.15) : "#0effffff"
+            color: expanded ? center.accent : (hit.containsMouse || expandHit.containsMouse) ? Qt.alpha(center.marker, 0.15) : "#1c7a8594"
             revealHost: list
             revealPoint: listReveal.point.position
             revealActive: listReveal.hovered && !expanded
