@@ -630,25 +630,6 @@ Item {
                     visible: section.clockActiveState
                     enabled: false
                 }
-                // 极简形态标记点：不依赖颜色也能瞬间区分是否有未读或专注状态。
-                Rectangle {
-                    objectName: "unreadDot"
-                    x: 5
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 5
-                    height: 5
-                    radius: 2.5
-                    color: Qt.tint(section.semanticColor, "#90ffffff")
-                    border.width: 1
-                    border.color: Qt.alpha("#081018", 0.35)
-                    visible: section.clockActiveState && section.width >= 60
-                    enabled: false
-                    scale: visible ? 1 : 0
-                    Behavior on scale {
-                        enabled: glass.transitionDuration > 0
-                        NumberAnimation { duration: 180; easing.type: Easing.OutBack }
-                    }
-                }
                 texture: strip.status === Image.Ready ? strip : null
             }
         }

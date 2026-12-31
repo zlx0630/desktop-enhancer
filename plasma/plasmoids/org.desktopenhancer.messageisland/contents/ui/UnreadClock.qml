@@ -58,17 +58,6 @@ Item {
             ? Qt.alpha(semanticColor, 0.52)
             : (status.inhibited ? Qt.alpha(semanticColor, 0.40) : "transparent")
         z: -0.5
-        Rectangle {
-            x: 5
-            anchors.verticalCenter: parent.verticalCenter
-            width: 5
-            height: 5
-            radius: 2.5
-            color: Qt.tint(fallbackGlass.semanticColor, "#90ffffff")
-            border.width: 1
-            border.color: Qt.alpha("#081018", 0.35)
-            visible: status.unread > 0 || status.inhibited
-        }
     }
     // 提示窗口由 Plasma 在顶栏外定位，避免落入顶栏玻璃反色区或被面板裁切。
     PlasmaCore.ToolTipArea {
