@@ -600,6 +600,11 @@ Item {
                 readonly property bool clockHasUnread: clockSection && !glass.overlay && (glass.status?.unread ?? 0) > 0
                 readonly property bool clockInhibited: clockSection && !glass.overlay && !clockHasUnread && !!glass.status?.inhibited
                 readonly property bool clockActiveState: clockHasUnread || clockInhibited
+                readonly property bool pointerInside: !!lens.position
+                    && lens.position.x >= bounds.x && lens.position.x < bounds.x + bounds.width
+                    && lens.position.y >= bounds.y && lens.position.y < bounds.y + bounds.height
+                // 染色胶囊（未读/免打扰）始终隐藏径向光斑，改用整段均匀提亮避免亮壁纸下被 ink.frag 误反色成花斑。
+                readonly property bool suppressLens: clockActiveState || tint.a > 0.25
                 readonly property color semanticColor: clockActiveState
                     ? glass.contrastUnreadColor(wallpaperAccent, glass.status?.unreadTone ?? "system", clockInhibited)
                     : "transparent"
@@ -608,9 +613,9 @@ Item {
                 // 未读按来源并自动避开壁纸主色，免打扰用靛紫磨砂，播放中的歌词给轻氛围底色。
                 tint: {
                     if (clockHasUnread)
-                        return Qt.alpha(semanticColor, 0.52 + glass.clockPulse * 0.12)
+                        return Qt.alpha(semanticColor, 0.50 + glass.clockPulse * 0.12 + (pointerInside ? 0.08 : 0))
                     if (clockInhibited)
-                        return Qt.alpha(semanticColor, 0.40)
+                        return Qt.alpha(semanticColor, 0.38 + (pointerInside ? 0.08 : 0))
                     if (lyricsSection && plate.lyricsPlaying)
                         return Qt.alpha(selectionColor(1, Kirigami.Theme.highlightColor), 0.18)
                     return "transparent"
@@ -628,22 +633,20 @@ Item {
             // 优先观察本屏窗口的移动事件，避免在托盘上方加一层会抢走日历悬停的组件。
             pointerSource: glass.backdrop?.enabled ? glass.backdrop : null
             tracking: glass.ready
-            // 指针移出或经过空隙时留在上一段，原地淡出
+            // 指针移出或经过空隙时留在上一段，原地淡出；上一段切到染色态时立即脱离。
             property Item lastSection: null
-            parent: lastSection ?? plate
-            // 仅移动一个光斑。命中判断与底图共用逻辑坐标，不向应用图标转发事件
-            // 合成器接管时不在强染色胶囊（未读/免打扰）上叠加白光斑，避免亮壁纸下误判为白字反色产生花斑；
-            // 播放歌词的轻氛围染色（a <= 0.25）保留悬停光斑。
+            parent: lastSection && !lastSection.suppressLens ? lastSection : plate
+            // 仅移动一个光斑。命中判断与底图共用逻辑坐标，不向应用图标转发事件。
             readonly property Item hoveredSection: {
                 if (!position) return null
                 const index = plate.sections.findIndex(box => position.x >= box.x && position.x < box.right
                     && position.y >= box.y && position.y < box.bottom)
                 const section = index >= 0 && index < pieces.count ? pieces.itemAt(index) : null
-                return section && !(Ambient.Optics.registered && section.tint.a > 0.25) ? section : null
+                return section && !section.suppressLens ? section : null
             }
             onHoveredSectionChanged: {
                 if (hoveredSection) lastSection = hoveredSection
-                else if (Ambient.Optics.registered && lastSection?.tint?.a > 0.25) lastSection = null
+                else if (lastSection?.suppressLens) lastSection = null
             }
         }
     }

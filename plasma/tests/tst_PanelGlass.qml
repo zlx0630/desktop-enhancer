@@ -699,13 +699,54 @@ Item {
 
             statusMock.unread = 0
             statusMock.inhibited = true
-            tryVerify(() => Math.abs(clockSection.tint.a - 0.40) < 0.02)
+            tryVerify(() => Math.abs(clockSection.tint.a - 0.38) < 0.02)
 
             statusMock.inhibited = false
             tryVerify(() => clockSection.tint.a === 0)
             lyrics.applet.contentVisible = false
             lyrics.applet.playerSnapshot = ({playback: "paused"})
             tryCompare(lyrics, "width", 0)
+        }
+
+        function test_unreadHoverSuppressesLens() {
+            const plate = glass.surface
+            const lens = findChild(plate, "panelGlassLens")
+            verify(lens)
+            tryVerify(() => plate.sections.length >= 3)
+            const clockIdx = plate.sections.findIndex(b => b.x === plate.capsule.x)
+            verify(clockIdx >= 0)
+            const repeater = plate.children.find(c => c.count === plate.sections.length && typeof c.itemAt === "function")
+            verify(repeater)
+            const clockSection = repeater.itemAt(clockIdx)
+
+            try {
+                // 1. 无未读时悬停时钟，光斑正常挂在时钟段上。
+                mouseMove(calendar, 32, 10)
+                tryCompare(lens, "opacity", 1)
+                compare(lens.parent.x, plate.clock.x)
+
+                // 2. 移开指针后淡出。
+                mouseMove(screen, 0, 0)
+                tryCompare(lens, "opacity", 0)
+
+                // 3. 新未读到达后，即使未悬停，光斑也必须立即脱离时钟段。
+                statusMock.unread = 2
+                tryVerify(() => lens.parent === plate)
+                tryVerify(() => clockSection.tint.a >= 0.48)
+                const baseAlpha = clockSection.tint.a
+
+                // 4. 悬停未读时钟：光斑保持隐藏，底色整段均匀微亮。
+                mouseMove(calendar, 32, 10)
+                tryVerify(() => clockSection.pointerInside)
+                compare(lens.parent, plate)
+                compare(lens.opacity, 0)
+                verify(!lens.visible)
+                tryVerify(() => clockSection.tint.a > baseAlpha + 0.05)
+            } finally {
+                statusMock.unread = 0
+                mouseMove(screen, 0, 0)
+                tryCompare(lens, "visible", false)
+            }
         }
 
         function test_geometryAndRestore() {
