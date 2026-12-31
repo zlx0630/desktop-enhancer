@@ -619,17 +619,6 @@ Item {
                     enabled: glass.transitionDuration > 0
                     ColorAnimation { duration: glass.transitionDuration }
                 }
-                // 未读/免打扰时补一圈柔和内收宝石边光，避免在相近色壁纸上融底。
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: 1
-                    radius: Math.max(0, parent.radius - 1)
-                    color: "transparent"
-                    border.width: 1
-                    border.color: Qt.alpha(Qt.tint(section.semanticColor, "#55ffffff"), 0.44)
-                    visible: section.clockActiveState
-                    enabled: false
-                }
                 texture: strip.status === Image.Ready ? strip : null
             }
         }
