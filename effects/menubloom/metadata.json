@@ -1,0 +1,15 @@
+{
+    "KPackageStructure": "KWin/Effect",
+    "KPlugin": {
+        "Id": "menubloom",
+        "Name": "Menu Bloom",
+        "Name[zh_CN]": "菜单与提示轻弹",
+        "Description": "Open and close menus and tooltips with crisp OutQuint/OutCubic scaling and fade",
+        "Description[zh_CN]": "让右键菜单、下拉列表与悬停提示以轻快微缩放展开并干脆收起",
+        "Category": "Appearance",
+        "EnabledByDefault": false,
+        "License": "MIT"
+    },
+    "X-KDE-Ordering": 60,
+    "X-Plasma-API": "javascript"
+}
