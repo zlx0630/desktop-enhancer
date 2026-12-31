@@ -377,9 +377,38 @@ vec4 adapt(vec4 ink, vec2 pixel) {
         if (label.z > label.x) {
             vec2 center = (label.xy + label.zw) * 0.5 * sampleScale;
             center.y = 1.0 - center.y;
+            float labelH = label.w - label.y;
+            bool multiLine = labelH > 24.0;
             vec2 span = vec2((label.z - label.x) * sampleScale.x / 3.0, 0.0);
-            under = (textureLod(backdrop, center - span, 0.0).rgb + textureLod(backdrop, center, 0.0).rgb
-                   + textureLod(backdrop, center + span, 0.0).rgb) / 3.0;
+            vec3 uL = textureLod(backdrop, center - span, 0.0).rgb;
+            vec3 uC = textureLod(backdrop, center, 0.0).rgb;
+            vec3 uR = textureLod(backdrop, center + span, 0.0).rgb;
+            const vec3 lumaW = vec3(0.2126, 0.7152, 0.0722);
+            float lL = dot(uL * uL, lumaW);
+            float lC = dot(uC * uC, lumaW);
+            float lR = dot(uR * uR, lumaW);
+            float minL = min(lL, min(lC, lR));
+            float maxL = max(lL, max(lC, lR));
+            if (multiLine) {
+                float dy = labelH * 0.28 * sampleScale.y;
+                vec3 uT = textureLod(backdrop, center + vec2(0.0, dy), 0.0).rgb;
+                vec3 uB = textureLod(backdrop, center - vec2(0.0, dy), 0.0).rgb;
+                float lT = dot(uT * uT, lumaW);
+                float lB = dot(uB * uB, lumaW);
+                minL = min(minL, min(lT, lB));
+                maxL = max(maxL, max(lT, lB));
+            }
+            if (minL <= lumaThreshold && maxL > lumaThreshold) {
+                // 标签横跨明暗交界时改按字符宽度局部取样，避免亮侧拉高均值把暗侧字也染黑。
+                float localY = multiLine ? uv.y : center.y;
+                float charSpan = min(6.0, (label.z - label.x) * 0.15) * sampleScale.x;
+                vec2 localUv = vec2(pixel.x * sampleScale.x, localY);
+                under = (textureLod(backdrop, localUv - vec2(charSpan, 0.0), 0.0).rgb
+                       + 2.0 * textureLod(backdrop, localUv, 0.0).rgb
+                       + textureLod(backdrop, localUv + vec2(charSpan, 0.0), 0.0).rgb) * 0.25;
+            } else {
+                under = (uL + uC + uR) / 3.0;
+            }
         } else {
             under = texture(backdrop, uv).rgb;
         }
