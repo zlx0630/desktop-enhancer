@@ -96,6 +96,8 @@ struct Frame {
     bool launcher = false;
     // 弹窗和设置页的实色选中块自带浅字，不跟随窗口背后的亮度反色。
     bool solidSelections = false;
+    // KRunner 自带深色半透明底色且无宿主文字布局，仅保留玻璃折射与高光边，跳过前景反色。
+    bool skipInk = false;
     // 启动器只判断各处明暗，文字与图标仍由 KWin 原分辨率绘制。
     int step = 2;
     Scratch *scratch = nullptr;
@@ -190,7 +192,8 @@ QList<Rect> shapes(EffectWindow *window, Frame &frame) {
     if (bounds.isEmpty()) return {};
     if (!panel) {
         frame.candidate = ime;
-        frame.solidSelections = settings || window->isAppletPopup() || krunner;
+        frame.solidSelections = settings || window->isAppletPopup();
+        frame.skipInk = krunner;
         // 消息列表的圆角比系统弹窗更大。用遮罩首行的缩进区分二者，避免给透明圆角补色。
         const qreal inset = region.rects().front().left() - bounds.left();
         if (tabbox) radius = 30;
@@ -678,8 +681,9 @@ public:
             }
         }
         const bool sampled = paintLens(frame, target, view, window->opacity() * data.opacity());
+        const bool skipInk = frame.skipInk;
         frame.window = nullptr;
-        if (!sampled)
+        if (!sampled || skipInk)
             return effects->drawWindow(target, view, window, mask, damage, data);
 
         // 2. 窗口纹理包含阴影。将其映射到玻璃局部坐标，排除切换器中的真实预览。
