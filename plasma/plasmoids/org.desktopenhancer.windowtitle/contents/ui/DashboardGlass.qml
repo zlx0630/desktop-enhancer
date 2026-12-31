@@ -15,6 +15,46 @@ Item {
     readonly property Item row: parent?.children.find(item => item instanceof Row && item.children[2]?.visibleGrid !== undefined) ?? null
     // 模糊底层、搜索和应用区均就绪后才接管样式
     readonly property bool ready: !!shade && !!search && !!row
+    // 打开时让网格从眼前轻微落定（Launchpad 景深感），不缩放模糊遮罩层。
+    property real reveal: 1
+    property bool animatedIn: false
+    onReadyChanged: {
+        if (ready && !animatedIn && Kirigami.Units.shortDuration > 0) {
+            animatedIn = true
+            reveal = 0
+            revealAnim.restart()
+        }
+    }
+    NumberAnimation {
+        id: revealAnim
+        target: dashboard
+        property: "reveal"
+        from: 0
+        to: 1
+        duration: 165
+        easing.type: Easing.OutQuint
+    }
+    Binding {
+        target: dashboard.row
+        property: "scale"
+        when: dashboard.ready && revealAnim.running
+        value: 1 + 0.036 * (1 - dashboard.reveal)
+        restoreMode: Binding.RestoreBindingOrValue
+    }
+    Binding {
+        target: dashboard.row
+        property: "opacity"
+        when: dashboard.ready && revealAnim.running
+        value: 0.25 + 0.75 * dashboard.reveal
+        restoreMode: Binding.RestoreBindingOrValue
+    }
+    Binding {
+        target: dashboard.search
+        property: "opacity"
+        when: dashboard.ready && !!dashboard.search && revealAnim.running
+        value: 0.35 + 0.65 * dashboard.reveal
+        restoreMode: Binding.RestoreBindingOrValue
+    }
     // 保留字形与不透明应用图标的透明度差异，便于合成器只调整字色
     readonly property bool adaptive: ready && Ambient.Optics.registered
     // 在暗底保留清晰的浅字，浅底由共享前景着色器调整

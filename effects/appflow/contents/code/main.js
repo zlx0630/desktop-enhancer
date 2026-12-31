@@ -76,7 +76,7 @@ function eligible(w, role) {
             || effects.hasActiveFullScreenEffect || effects.animationTimeFactor === 0
             || effect.isGrabbed(w, role)) return false;
     if (role === Effect.WindowAddedGrabRole ? w.deleted : w.skipsCloseAnimation) return false;
-    if (w.tag === "region-editor" || /^(ksmserver|ksmserver-logout-greeter|ksplashqml) /.test(w.windowClass)) return false;
+    if (w.tag === "region-editor" || /^(ksmserver|ksmserver-logout-greeter|ksplashqml|krunner) /.test(w.windowClass)) return false;
     return w.hasDecoration || !w.windowClass.startsWith("plasmashell ");
 }
 

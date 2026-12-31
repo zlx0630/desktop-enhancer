@@ -27,8 +27,15 @@ W.Window {
         if (!screen || Workspace.isEffectActive("overview")) return
         const desktops = Workspace.desktops
         const count = desktops.length
+        const prevIndex = selectedIndex
         const nextIndex = desktops.indexOf(current)
         if (nextIndex >= 0) selectedIndex = nextIndex
+        if (count > 1 && nextIndex >= 0 && nextIndex !== prevIndex && (nextIndex === 0 || nextIndex === count - 1)) {
+            boundaryBump.stop()
+            droplet.edgeBounce = 0
+            bumpOut.to = nextIndex === 0 ? -2.5 : 2.5
+            boundaryBump.restart()
+        }
 
         // 2. 仅在切桌面事件发生时扫描一次窗口占用状态。
         const busy = new Array(count).fill(false)
@@ -107,15 +114,22 @@ W.Window {
                         }
                     }
                 }
-                // 活动桌面液态白滴：前缘快、后缘缓追，切桌面时自动拉伸滑渡。
+                // 活动桌面液态白滴：前缘快、后缘缓追，切到首/末桌面时轻过冲回弹。
                 Item {
                     id: droplet
                     readonly property real targetX: osd.selectedIndex * 17
                     property real leadingX: targetX
                     property real trailingX: targetX
+                    property real edgeBounce: 0
                     Behavior on leadingX { NumberAnimation { duration: 115; easing.type: Easing.OutQuint } }
                     Behavior on trailingX { NumberAnimation { duration: 185; easing.type: Easing.OutCubic } }
-                    x: Math.min(leadingX, trailingX)
+                    SequentialAnimation {
+                        id: boundaryBump
+                        PauseAnimation { duration: 85 }
+                        NumberAnimation { id: bumpOut; target: droplet; property: "edgeBounce"; to: 0; duration: 60; easing.type: Easing.OutQuad }
+                        NumberAnimation { target: droplet; property: "edgeBounce"; to: 0; duration: 140; easing.type: Easing.OutBack; easing.overshoot: 1.8 }
+                    }
+                    x: Math.min(leadingX, trailingX) + edgeBounce
                     anchors.verticalCenter: parent.verticalCenter
                     width: 8 + Math.abs(leadingX - trailingX)
                     height: 8

@@ -83,6 +83,25 @@ Shape {
     }
     readonly property bool hovered: !!icon && !!task?.visible && !!task.containsMouse
         && !task.model?.IsStartup && !task.tasksRoot?.dragSource
+    // 启动中尚无窗口的应用图标柔和轻跳 4px，窗口出现后立即归位（不改动 icon.scale）。
+    readonly property bool launching: !!iconBox && !!task?.visible && !!task.model?.IsStartup
+        && !showingDesktop && !task.tasksRoot?.dragSource && Kirigami.Units.shortDuration > 0
+    property real hopOffset: 0
+    SequentialAnimation {
+        running: glow.launching
+        loops: Animation.Infinite
+        NumberAnimation { target: glow; property: "hopOffset"; from: 0; to: -4; duration: 300; easing.type: Easing.OutQuad }
+        NumberAnimation { target: glow; property: "hopOffset"; from: -4; to: 0; duration: 280; easing.type: Easing.InQuad }
+        PauseAnimation { duration: 160 }
+        onStopped: glow.hopOffset = 0
+    }
+    Binding {
+        target: glow.iconBox
+        property: "anchors.verticalCenterOffset"
+        when: !!glow.iconBox && glow.hopOffset !== 0
+        value: glow.hopOffset
+        restoreMode: Binding.RestoreBindingOrValue
+    }
     // 观察 Plasma 现有的鼠标左键处理器，菜单、拖动和点击仍由任务管理器接收。
     property TapHandler primaryTap: null
     onTaskChanged: primaryTap = task?.data.find(item => item instanceof TapHandler
@@ -135,7 +154,7 @@ Shape {
         NumberAnimation {
             target: glow; property: "compression"; to: 0.085
             duration: Math.round(Kirigami.Units.shortDuration * 0.65)
-            easing.type: Easing.InOutQuad
+            easing.type: Easing.OutCubic
         }
         NumberAnimation {
             target: glow; property: "compression"; to: 0

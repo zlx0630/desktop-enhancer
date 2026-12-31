@@ -15,8 +15,12 @@ const blacklist = [
  */
 const running = new Map();
 
+function isKRunner(w) {
+    return !!(w && w.windowClass && w.windowClass.startsWith("krunner "));
+}
+
 /**
- * 判断窗口是否属于右键菜单、下拉列表、提示气泡或轻量浮层。
+ * 判断窗口是否属于右键菜单、下拉列表、提示气泡、KRunner 或轻量浮层。
  * @param w KWin 窗口
  * @return 可接管时返回真；输入法、锁屏和截图选区始终排除
  */
@@ -25,6 +29,7 @@ function isPopup(w) {
             || w.tag === "region-editor" || blacklist.indexOf(w.windowClass) !== -1) {
         return false;
     }
+    if (isKRunner(w)) return true;
     if (w.popupWindow || w.outline) return true;
     if (!w.managed) return !w.utility;
     return !!(w.splash || w.toolbar || w.onScreenDisplay || w.appletPopup);
@@ -56,7 +61,7 @@ function finish(w, interrupt) {
 }
 
 /**
- * 弹出菜单与提示：130ms OutQuint 微缩放 + OutQuart 快速淡入，起手无拖沓。
+ * 弹出菜单、提示与 KRunner：起手快、末段柔刹，KRunner 额外带 Spotlight 下滑落定。
  * @param w 新显示的窗口
  */
 function openPopup(w) {
@@ -65,16 +70,22 @@ function openPopup(w) {
     if (!effect.grab(w, Effect.WindowAddedGrabRole)) return;
 
     finish(w, true);
-    const scale = canScale(w);
+    const runner = isKRunner(w);
+    const scale = runner || canScale(w);
     const animations = [
         {type: Effect.Opacity, from: 0.0, to: 1.0, curve: QEasingCurve.OutQuart}
     ];
-    if (scale) animations.push({type: Effect.Scale, from: 0.962, to: 1.0});
+    if (runner) {
+        animations.push({type: Effect.Scale, from: 0.975, to: 1.0});
+        animations.push({type: Effect.Translation, from: {value1: 0, value2: -10}, to: {value1: 0, value2: 0}});
+    } else if (scale) {
+        animations.push({type: Effect.Scale, from: 0.962, to: 1.0});
+    }
     if (scale) w.setData(Effect.WindowForceBlurRole, true);
 
     const ids = animate({
         window: w,
-        duration: Math.max(1, Math.round(animationTime(scale ? 130 : 115))),
+        duration: Math.max(1, Math.round(animationTime(runner ? 140 : (scale ? 130 : 115)))),
         curve: scale ? QEasingCurve.OutQuint : QEasingCurve.OutQuart,
         keepAlive: false,
         animations
@@ -83,7 +94,7 @@ function openPopup(w) {
 }
 
 /**
- * 关闭菜单与提示：90ms OutCubic 干脆收起，避免原生 600ms 拖尾。
+ * 关闭菜单、提示与 KRunner：90-95ms OutCubic 干脆收起，避免原生 600ms 拖尾。
  * @param w 正在关闭的窗口
  */
 function closePopup(w) {
@@ -92,16 +103,22 @@ function closePopup(w) {
     if (!effect.grab(w, Effect.WindowClosedGrabRole)) return;
 
     finish(w, true);
-    const scale = canScale(w);
+    const runner = isKRunner(w);
+    const scale = runner || canScale(w);
     const animations = [
         {type: Effect.Opacity, from: 1.0, to: 0.0}
     ];
-    if (scale) animations.push({type: Effect.Scale, from: 1.0, to: 0.975});
+    if (runner) {
+        animations.push({type: Effect.Scale, from: 1.0, to: 0.98});
+        animations.push({type: Effect.Translation, from: {value1: 0, value2: 0}, to: {value1: 0, value2: -6}});
+    } else if (scale) {
+        animations.push({type: Effect.Scale, from: 1.0, to: 0.975});
+    }
     if (scale) w.setData(Effect.WindowForceBlurRole, true);
 
     const ids = animate({
         window: w,
-        duration: Math.max(1, Math.round(animationTime(90))),
+        duration: Math.max(1, Math.round(animationTime(runner ? 95 : 90))),
         curve: QEasingCurve.OutCubic,
         keepAlive: true,
         animations
