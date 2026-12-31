@@ -27,16 +27,22 @@ QtObject {
              * 等创建参数就绪再读取标题，兼容先创建空窗口再加载项目。
              */
             property string project: ""
+            property bool restoring: false
+            function syncProjectDesktop() {
+                if (!project || restoring) return
+                const wantRestore = restoreProject
+                restoring = true
+                const handled = root.projects.updateDesktop(win, project, wantRestore)
+                restoring = false
+                if (handled) restoreProject = false
+            }
             Component.onCompleted: {
                 // 仅在项目身份变化时处理，切换编辑文件不会重复移动窗口。
                 project = Qt.binding(() => root.projects.projectKey(win))
             }
             onProjectChanged: {
-                // 恢复可能同步触发桌面变更，先消耗本次移动机会。
-                if (!project) return
-                const restore = restoreProject
-                restoreProject = false
-                root.projects.updateDesktop(win, project, restore)
+                // 恢复可能同步触发桌面变更，只有窗口就绪并完成处理后才消耗本次机会。
+                syncProjectDesktop()
             }
             property Connections events: Connections {
                 target: monitor.win
@@ -51,11 +57,8 @@ QtObject {
                 }
                 function onDesktopsChanged() {
                     root.cross.desktopsChanged(monitor.win)
-                    // 仅在项目身份已识别后结束恢复，避免占位标题期的桌面变动取消记忆恢复。
-                    if (monitor.project) {
-                        monitor.restoreProject = false
-                        root.projects.updateDesktop(monitor.win, monitor.project, false)
-                    }
+                    // 恢复期内若之前因 desktops 尚未就绪跳过，这里继续执行恢复，绝不用当前桌面覆盖旧记忆。
+                    if (monitor.project && !monitor.restoring) monitor.syncProjectDesktop()
                     root.schedule(monitor.win)
                 }
                 function onOutputChanged() {

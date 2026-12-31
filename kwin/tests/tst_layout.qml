@@ -84,6 +84,74 @@ TestCase {
         }
     }
 
+    function test_project_desktops_deferred_and_batch_restore() {
+        const d1 = {id: "desk-1"}
+        const d2 = {id: "desk-2"}
+        const d3 = {id: "desk-3"}
+        Workspace.desktops = [d1, d2, d3]
+        const component = Qt.createComponent("../package/contents/ui/main.qml")
+        compare(component.status, Component.Ready, component.errorString())
+        const script = createTemporaryObject(component, this)
+
+        // 1. 预先记录 8 个 IDEA 窗口分布：2 个在 1，3 个在 2，3 个在 3（含连字符与同名路径项目）。
+        const layout = [
+            {title: "soulmi – App.kt", desk: d1},
+            {title: "linkim – Main.java", desk: d1},
+            {title: "api-rtp-water – Service.java", desk: d2},
+            {title: "bak-rtp-water – Controller.java", desk: d2},
+            {title: "project [~/work/a] – Index.java", desk: d2},
+            {title: "3.16.0-api-lucky-gift – Gift.java", desk: d3},
+            {title: "3.16.0-game-lucky-gift – Room.java", desk: d3},
+            {title: "admin-lucky-gift - Admin.java", desk: d3}
+        ]
+        const initial = layout.map(item => createTemporaryObject(fakeWindow, this, {
+            resourceClass: "jetbrains-idea", captionNormal: item.title, desktops: [item.desk]
+        }))
+        Workspace.stackingOrder = initial
+        initial.forEach(win => Workspace.windowAdded(win))
+        initial.forEach(win => win.closed())
+        Workspace.stackingOrder = []
+
+        // 2. 窗口创建时 desktops 为空，等 KWin 首次分配到桌面 1 后仍应恢复到旧桌面而非覆盖。
+        const deferred = createTemporaryObject(fakeWindow, this, {
+            resourceClass: "jetbrains-idea", captionNormal: "api-rtp-water – Service.java", desktops: []
+        })
+        Workspace.stackingOrder = [deferred]
+        Workspace.windowAdded(deferred)
+        compare(deferred.desktops, [])
+        deferred.desktops = [d1]
+        compare(deferred.desktops, [d2])
+        deferred.closed()
+        Workspace.stackingOrder = []
+
+        // 3. 过滤非项目/拆出编辑器标题，且不会提前消耗恢复机会。
+        const noisy = createTemporaryObject(fakeWindow, this, {
+            resourceClass: "jetbrains-idea", captionNormal: "设置", desktops: [d1]
+        })
+        Workspace.stackingOrder = [noisy]
+        Workspace.windowAdded(noisy)
+        for (const title of ["Opening…", "README.md [hawa]", "social_room_signal.proto"]) {
+            noisy.captionNormal = title
+            compare(noisy.desktops, [d1])
+        }
+        noisy.captionNormal = "3.16.0-game-lucky-gift – Room.java"
+        compare(noisy.desktops, [d3])
+        noisy.closed()
+        Workspace.stackingOrder = []
+
+        // 4. 8 个窗口同时重开在桌面 1，应按原 2/3/3 分布各自归位。
+        const reopened = layout.map(item => createTemporaryObject(fakeWindow, this, {
+            resourceClass: "jetbrains-idea", captionNormal: item.title, desktops: [d1]
+        }))
+        Workspace.stackingOrder = reopened
+        reopened.forEach(win => Workspace.windowAdded(win))
+        for (let i = 0; i < layout.length; ++i) {
+            compare(reopened[i].desktops, [layout[i].desk], layout[i].title)
+        }
+        reopened.forEach(win => win.closed())
+        Workspace.stackingOrder = []
+    }
+
     function test_transfer() {
         const win = fakeWindow.createObject(this,{maximizeMode:3})
         Workspace.activeWindow = win
