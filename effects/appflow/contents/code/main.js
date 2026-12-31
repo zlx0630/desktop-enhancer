@@ -4,6 +4,64 @@
  * 每个窗口只保留一次打开或关闭过渡。等待图标期间也能被最小化、切屏或关闭打断。
  */
 const transitions = new Map();
+/**
+ * 仅在顶栏右半区系统托盘左键释放时记录一次性锚点，移动指针时零计算。
+ */
+let trayPress = null;
+let trayClick = null;
+
+function contains(rect, pos) {
+    return pos.x >= rect.x && pos.x < rect.x + rect.width
+        && pos.y >= rect.y && pos.y < rect.y + rect.height;
+}
+
+function recordTrayClick(pos, oldPos, buttons, previous, modifiers) {
+    if (buttons === previous) return;
+    if (trayPress && previous === 1 && buttons === 0 && !modifiers) {
+        const press = trayPress;
+        trayPress = null;
+        if (Math.abs(pos.x - press.x) <= 24 && contains(press.panel.geometry, pos)) {
+            trayClick = {
+                x: pos.x,
+                y: press.panel.geometry.y + press.panel.geometry.height,
+                screen: press.panel.screen,
+                until: Date.now() + 650
+            };
+        }
+        return;
+    }
+    trayPress = null;
+    if (previous || buttons !== 1 || modifiers || effects.hasActiveFullScreenEffect
+            || effects.animationTimeFactor === 0) return;
+
+    const stack = effects.stackingOrder;
+    const panel = stack.find(w => w.dock && w.visible && w.screen && contains(w.geometry, pos)
+        && w.geometry.width > w.geometry.height
+        && w.geometry.y < w.screen.geometry.y + w.screen.geometry.height / 2);
+    if (!panel) return;
+    const bar = panel.geometry;
+    // 排除左侧及最右侧显示桌面按钮，且不与任务栏已有 iconGeometry 冲突。
+    if (pos.x <= bar.x + bar.width * 0.55 || pos.x >= bar.x + bar.width - 40) return;
+    if (stack.some(w => w.screen === panel.screen && contains(w.iconGeometry, pos))) return;
+    trayPress = {x: pos.x, panel};
+}
+
+function trayAnchor(w, slackMs) {
+    if (!trayClick || !w || !w.screen) return null;
+    if (Date.now() > trayClick.until - slackMs) {
+        if (Date.now() > trayClick.until) trayClick = null;
+        return null;
+    }
+    if (trayClick.screen !== w.screen) return null;
+    const frame = w.geometry;
+    if (!frame || frame.width <= 0 || frame.height <= 0) return null;
+    const tc = trayClick;
+    trayClick = null;
+    return {
+        scale: Math.min(0.25, Math.max(0.025, Math.min(28 / frame.width, 28 / frame.height))),
+        offset: {value1: tc.x - frame.x - frame.width / 2, value2: tc.y - frame.y - frame.height / 2}
+    };
+}
 
 /**
  * 判断这次过渡是否仍归本特效处理，排除锁屏、菜单、全屏和桌面外壳。
@@ -76,14 +134,20 @@ function stop(w) {
  * @param anchor 本屏任务图标的相对位置，无图标或关闭时为空
  */
 function play(w, state, anchor) {
-    // 1. 从图标展开时先加速显现。对话框和无图标的任务在原位轻微放大。
+    // 1. 从图标展开时先加速显现；收起回托盘时沿反方向缩回图标处。
     const opening = state.role === Effect.WindowAddedGrabRole;
     const animations = [
-        {type: Effect.Scale, from: opening ? (anchor?.scale ?? 0.95) : 1, to: opening ? 1 : 0.945},
+        {type: Effect.Scale,
+            from: opening ? (anchor?.scale ?? 0.95) : 1,
+            to: opening ? 1 : (anchor ? Math.max(0.18, anchor.scale * 1.4) : 0.945)},
         {type: Effect.Opacity, from: opening ? 0 : 1, to: opening ? 1 : 0,
             curve: opening ? QEasingCurve.OutQuart : QEasingCurve.OutCubic}
     ];
-    if (anchor) animations.push({type: Effect.Translation, from: anchor.offset, to: {value1: 0, value2: 0}});
+    if (anchor) {
+        animations.push({type: Effect.Translation,
+            from: opening ? anchor.offset : {value1: 0, value2: 0},
+            to: opening ? {value1: 0, value2: 0} : anchor.offset});
+    }
 
     // 2. 仅关闭时保留窗口快照。所有分量使用同一时长，首个结束信号即可清理。
     state.pending = false;
@@ -91,7 +155,7 @@ function play(w, state, anchor) {
     w.setData(Effect.WindowForceBlurRole, true);
     state.ids = animate({
         window: w, animations, keepAlive: !opening,
-        duration: animationTime(anchor ? 175 : (opening ? 135 : 110)),
+        duration: animationTime(anchor ? (opening ? 175 : 135) : (opening ? 135 : 110)),
         curve: opening ? QEasingCurve.OutQuint : QEasingCurve.OutCubic
     });
 }
@@ -126,11 +190,11 @@ function start(w, role) {
     }
     if (!eligible(w, role)) return;
 
-    // 2. 关闭时任务可能已消失，在当前位置收缩。对话框不借用父窗口的图标。
+    // 2. 关闭时若刚点击了右上角托盘图标则收回该处，否则在原位收缩。对话框不借用父窗口图标。
     if (role === Effect.WindowClosedGrabRole) {
         const state = {role};
         transitions.set(w, state);
-        play(w, state, null);
+        play(w, state, !w.dialog ? trayAnchor(w, 200) : null);
         return;
     }
     const state = {role, pending: true, started: Date.now()};
@@ -138,15 +202,23 @@ function start(w, role) {
     w.minimizedChanged.connect(stop);
     w.windowStartUserMovedResized.connect(stop);
     if (w.dialog || w.skipSwitcher) play(w, state, null);
-    else openFrame(w, state);
+    else {
+        const tray = trayAnchor(w, 0);
+        if (tray) play(w, state, tray);
+        else openFrame(w, state);
+    }
 }
 
 /**
  * 离开当前桌面或锁屏时丢弃未完成的启动与关闭效果。
  */
 function reset() {
+    trayPress = null;
+    trayClick = null;
     for (const w of transitions.keys()) stop(w);
 }
+
+effects.mouseChanged.connect(recordTrayClick);
 
 effects.windowAdded.connect(w => start(w, Effect.WindowAddedGrabRole));
 effects.windowClosed.connect(w => start(w, Effect.WindowClosedGrabRole));

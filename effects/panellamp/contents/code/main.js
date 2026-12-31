@@ -17,6 +17,10 @@ const shaders = [effect.addFragmentShader(Effect.MapTexture, "lamp.frag")];
  */
 let click = null;
 /**
+ * 顶栏右半区系统托盘点击的一次性锚点，用于置前或从托盘还原窗口时统一神灯路径。
+ */
+let trayClick = null;
+/**
  * 按窗口保存动画编号、方向和起始时间，完成或被打断后释放。
  */
 const running = new Map();
@@ -79,7 +83,13 @@ function panelClick(pos, oldPos, buttons, previous, modifiers) {
         else click = null;
         return;
     }
+    if (trayClick && previous === 1 && buttons === 0 && !modifiers) {
+        if (Math.abs(pos.x - trayClick.x) <= 24) trayClick.until = Date.now() + 380;
+        else trayClick = null;
+        return;
+    }
     click = null;
+    trayClick = null;
     if (previous || buttons !== 1 || modifiers || effects.hasActiveFullScreenEffect
             || effects.animationTimeFactor === 0) return;
 
@@ -91,7 +101,21 @@ function panelClick(pos, oldPos, buttons, previous, modifiers) {
     if (!panel) return;
     const targets = stack.filter((w, i) => w !== effects.activeWindow && eligible(w)
         && w.screen === panel.screen && contains(w.iconGeometry, pos) && covered(stack, i));
-    if (targets.length) click = { targets, until: 0 };
+    if (targets.length) {
+        click = { targets, until: 0 };
+        return;
+    }
+    const bar = panel.geometry;
+    if (pos.x > bar.x + bar.width * 0.55 && pos.x < bar.x + bar.width - 40) {
+        trayClick = {
+            x: pos.x,
+            edge: bar.y + bar.height,
+            screen: panel.screen,
+            targets: stack.filter((w, i) => w !== effects.activeWindow && eligible(w)
+                && w.screen === panel.screen && covered(stack, i)),
+            until: 0
+        };
+    }
 }
 
 /**
@@ -164,7 +188,7 @@ function transitionDuration(frame, icon, edge) {
  * @param to 目标展开比例，0 表示收起，1 表示完全展开
  * @param raise 是否由顶栏置前触发，只有置前动画需要在失焦时中断
  */
-function transition(w, to, raise) {
+function transition(w, to, raise, customAnchor = null) {
     // 1. 合成器只推进时间，反向时沿用上次的进度，由着色器还原对应的变形。
     const previous = running.get(w);
     let from = 1 - to;
@@ -177,7 +201,7 @@ function transition(w, to, raise) {
     if (from === to || effects.hasActiveFullScreenEffect || effects.animationTimeFactor === 0) return;
 
     // 2. 用窗口和图标的并集包住弯曲路径，图标位于窗口左右两侧时也能完整绘制。
-    const icon = anchor(w);
+    const icon = customAnchor || anchor(w);
     const edge = icon.edge;
     const frame = w.geometry;
     const box = w.expandedGeometry;
@@ -229,13 +253,22 @@ function activate(w) {
     for (const [window, state] of running) {
         if (state.raise && window !== w) stop(window);
     }
-    if (!click || !w) return;
-    const pending = click;
-    click = null;
-
-    // 2. 只处理点击前已经可见且被遮挡的任务。
-    if (pending.until < Date.now() || !pending.targets.includes(w) || !eligible(w)) return;
-    transition(w, 1, true);
+    if (!w) return;
+    if (click) {
+        const pending = click;
+        click = null;
+        if (pending.until >= Date.now() && pending.targets.includes(w) && eligible(w)) {
+            transition(w, 1, true);
+            return;
+        }
+    }
+    if (trayClick) {
+        const tc = trayClick;
+        trayClick = null;
+        if (tc.until >= Date.now() && tc.screen === w.screen && tc.targets.includes(w) && eligible(w)) {
+            transition(w, 1, true, {x: tc.x - 16, width: 32, edge: tc.edge});
+        }
+    }
 }
 
 /**
@@ -245,6 +278,12 @@ function activate(w) {
 function minimizedChanged(w) {
     click = null;
     if (!w || w.deleted || !w.screen || !w.onCurrentDesktop || w.lockScreen || w.popupWindow) return;
+    if (!w.minimized && trayClick && trayClick.until >= Date.now() && trayClick.screen === w.screen) {
+        const tc = trayClick;
+        trayClick = null;
+        transition(w, 1, false, {x: tc.x - 16, width: 32, edge: tc.edge});
+        return;
+    }
     transition(w, w.minimized ? 0 : 1, false);
 }
 
@@ -263,6 +302,7 @@ function watch(w) {
 function reset() {
     lastTransition = 0;
     click = null;
+    trayClick = null;
     for (const w of running.keys()) stop(w);
 }
 
@@ -274,6 +314,7 @@ effects.screenRemoved.connect(reset);
 effects.screenAboutToLock.connect(reset);
 effects.windowClosed.connect(w => {
     if (click && click.targets.includes(w)) click = null;
+    if (trayClick) trayClick.targets = trayClick.targets.filter(item => item !== w);
     stop(w);
 });
 effect.animationEnded.connect(w => finish(w, false));
