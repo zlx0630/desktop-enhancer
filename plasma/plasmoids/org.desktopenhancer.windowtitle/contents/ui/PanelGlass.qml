@@ -435,8 +435,14 @@ Item {
     property int lastUnread: 0
     readonly property int currentUnread: status?.unread ?? 0
     onCurrentUnreadChanged: {
-        if (currentUnread > lastUnread && transitionDuration > 0 && !overlay)
+        if (currentUnread > lastUnread && transitionDuration > 0 && !overlay) {
             unreadPulseAnim.restart()
+            if (status?.unreadTone === "chat" && !status?.inhibited && publishable
+                    && typeof backdrop?.publishEdgeBreath === "function") {
+                const bg = pieces.count > 0 ? pieces.itemAt(0).wallpaperAccent : Qt.rgba(0, 0, 0, 0)
+                backdrop.publishEdgeBreath(contrastUnreadColor(bg, "chat", false), 620)
+            }
+        }
         lastUnread = currentUnread
     }
     SequentialAnimation {

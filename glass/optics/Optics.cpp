@@ -326,9 +326,11 @@ class Optics final : public OffscreenEffect {
         QVector3D tint;
         WindowEdges::Clock::time_point started;
         float durationMs = 420.0f;
+        float strength = 1.0f;
     };
     QHash<EffectWindow *, LogicalOutput *> windowOutputs;
-    QHash<LogicalOutput *, PortalSide> portals;
+    QHash<LogicalOutput *, QVector<PortalSide>> portals;
+    QString lastFocusScreenName;
     WindowEdges::Clock::time_point lastPortalAt{};
     quint64 portalDraws = 0;
     bool edgeGlowEnabled = true;
@@ -368,6 +370,9 @@ public:
         session.connect(QStringLiteral("org.desktopenhancer.Desktop.Settings"), QStringLiteral("/DesktopEnhancer"),
                         QStringLiteral("org.desktopenhancer.Desktop.Optics"), QStringLiteral("PreviewEdge"),
                         this, SLOT(previewEdge()));
+        session.connect(plasmaService, QStringLiteral("/DesktopEnhancer"),
+                        QStringLiteral("org.desktopenhancer.Desktop.Optics"), QStringLiteral("EdgeBreath"),
+                        this, SLOT(edgeBreath(float,float,float,int)));
         const auto configDir = QStandardPaths::writableLocation(QStandardPaths::ConfigLocation);
         if (!configDir.isEmpty()) {
             optionsPath = configDir + QStringLiteral("/desktop-enhancer.json");
@@ -379,6 +384,7 @@ public:
             trayLinks.remove(output->name());
             panelSections.remove(output->name());
             panelFocus.remove(output->name());
+            if (lastFocusScreenName == output->name()) lastFocusScreenName.clear();
         });
         connect(effects, &EffectsHandler::windowActivated, this, [this] { syncPanelFocus(); });
         connect(effects, &EffectsHandler::desktopChanged, this,
@@ -400,8 +406,7 @@ public:
             const int y = geo.y() + (geo.height() - span) / 2;
             const Rect rect(atStart ? geo.left() : geo.right() - thick, y, thick, span);
             const QVector3D tint = accents.value(target->name(), QVector3D(0.49f, 0.78f, 1.0f));
-            portals.insert(target, {rect, atStart ? -1.0f : 1.0f, tint, WindowEdges::Clock::now(), 320.0f});
-            effects->addRepaint(rect);
+            setPortal(target, {{rect, atStart ? -1.0f : 1.0f, tint, WindowEdges::Clock::now(), 320.0f, 1.0f}});
         });
         QDBusConnection::systemBus().connect(
             QStringLiteral("org.freedesktop.UPower"),
@@ -628,7 +633,10 @@ public:
             }
         }
 
-        // 2. 系统模糊完成后才读取玻璃底图，嵌套预览不复用主屏纹理。
+        // 2. 最大化窗口外留白内的柔和投影，紧贴窗口之下绘制，空闲时不额外重绘。
+        if (!current && &target == outputTarget && window == edgePass.front)
+            paintMaxShadow(target, view, window, damage, float(window->opacity() * data.opacity()));
+        // 3. 系统模糊完成后才读取玻璃底图，嵌套预览不复用主屏纹理。
         Frame frame;
         if (blur && !current && eligible(target, window, mask, data)) prepare(frame, view, window, damage, data);
         QScopedValueRollback<Frame *> guard(current, &frame);
@@ -880,10 +888,8 @@ private:
             const Rect fromRect(rightExit ? a.right() - thick : a.left(), y, thick, span);
             const Rect toRect(rightExit ? b.left() : b.right() - thick, y, thick, span);
             lastPortalAt = now;
-            portals.insert(from, {fromRect, rightExit ? 1.0f : -1.0f, tint, now});
-            portals.insert(to, {toRect, rightExit ? -1.0f : 1.0f, tint, now});
-            effects->addRepaint(fromRect);
-            effects->addRepaint(toRect);
+            setPortal(from, {{fromRect, rightExit ? 1.0f : -1.0f, tint, now, 420.0f, 1.0f}});
+            setPortal(to, {{toRect, rightExit ? -1.0f : 1.0f, tint, now, 420.0f, 1.0f}});
             return;
         }
         const int overlapLeft = std::max(a.left(), b.left());
@@ -895,10 +901,8 @@ private:
             const Rect fromRect(x, bottomExit ? a.bottom() - thick : a.top(), span, thick);
             const Rect toRect(x, bottomExit ? b.top() : b.bottom() - thick, span, thick);
             lastPortalAt = now;
-            portals.insert(from, {fromRect, bottomExit ? 2.0f : -2.0f, tint, now});
-            portals.insert(to, {toRect, bottomExit ? -2.0f : 2.0f, tint, now});
-            effects->addRepaint(fromRect);
-            effects->addRepaint(toRect);
+            setPortal(from, {{fromRect, bottomExit ? 2.0f : -2.0f, tint, now, 420.0f, 1.0f}});
+            setPortal(to, {{toRect, bottomExit ? -2.0f : 2.0f, tint, now, 420.0f, 1.0f}});
         }
     }
 
@@ -920,6 +924,12 @@ private:
             return;
         }
         auto *active = activeFocusScreen();
+        if (active && !lastFocusScreenName.isEmpty() && lastFocusScreenName != active->name()
+            && edgeGlowEnabled && !effects->isScreenLocked()) {
+            const QVector3D tint = accents.value(active->name(), QVector3D(0.49f, 0.78f, 1.0f));
+            triggerPerimeterGlow(active, tint, 350.0f, 0.50f, 12);
+        }
+        if (active) lastFocusScreenName = active->name();
         const auto now = WindowEdges::Clock::now();
         for (auto *out : screens) {
             const QString name = out->name();
@@ -949,33 +959,49 @@ private:
         return it->value(now);
     }
 
-    void paintPortal(const RenderTarget &target, const RenderViewport &view, LogicalOutput *screen) {
-        auto it = portals.find(screen);
-        if (it == portals.end()) return;
-        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-            WindowEdges::Clock::now() - it->started).count();
-        const float duration = it->durationMs;
-        if (elapsed >= duration) {
-            const Rect stale = it->rect;
-            portals.erase(it);
-            effects->addRepaint(stale);
+    void setPortal(LogicalOutput *screen, const QVector<PortalSide> &items) {
+        if (!screen) return;
+        const auto prev = portals.find(screen);
+        if (prev != portals.end()) {
+            for (const auto &old : std::as_const(*prev)) effects->addRepaint(old.rect);
+        }
+        if (items.isEmpty()) {
+            portals.remove(screen);
             return;
         }
-        const Rect rect = it->rect;
-        const float side = it->side;
-        const QVector3D tint = it->tint;
-        const float t = float(elapsed) / duration;
-        const float intensity = t < 0.22f ? (t / 0.22f) : std::pow(1.0f - (t - 0.22f) / 0.78f, 1.35f);
+        portals.insert(screen, items);
+        for (const auto &item : items) effects->addRepaint(item.rect);
+    }
 
-        if (!contour) {
-            contour = ShaderManager::instance()->generateShaderFromFile(ShaderTrait::MapTexture,
-                shaderRoot() + QStringLiteral("lens.vert"), shaderRoot() + QStringLiteral("edges.frag"));
-            if (!contour) {
-                contourFailed = true;
-                portals.erase(it);
-                return;
-            }
+    void triggerPerimeterGlow(LogicalOutput *screen, const QVector3D &tint, float durationMs, float strength, int thick) {
+        if (!screen) return;
+        const Rect geo = screen->geometry();
+        const int topInset = std::min(44, std::max(0, geo.height() / 4));
+        const int sideH = std::max(0, geo.height() - topInset);
+        const auto now = WindowEdges::Clock::now();
+        QVector<PortalSide> strips;
+        if (sideH > 0) {
+            strips.push_back({Rect(geo.left(), geo.top() + topInset, thick, sideH), -1.0f, tint, now, durationMs, strength});
+            strips.push_back({Rect(geo.right() - thick, geo.top() + topInset, thick, sideH), 1.0f, tint, now, durationMs, strength});
         }
+        strips.push_back({Rect(geo.left(), geo.bottom() - thick, geo.width(), thick), 2.0f, tint, now, durationMs, strength});
+        setPortal(screen, strips);
+    }
+
+    bool ensureContour() {
+        if (contour) return true;
+        if (contourFailed) return false;
+        contour = ShaderManager::instance()->generateShaderFromFile(ShaderTrait::MapTexture,
+            shaderRoot() + QStringLiteral("lens.vert"), shaderRoot() + QStringLiteral("edges.frag"));
+        if (!contour) {
+            contourFailed = true;
+            return false;
+        }
+        return true;
+    }
+
+    void drawPortalQuad(const RenderTarget &target, const RenderViewport &view, const Rect &rect,
+                        float side, float intensity, float t, const QVector3D &tint) {
         auto *vbo = GLVertexBuffer::streamingBuffer();
         vbo->reset();
         vbo->setAttribLayout(std::span(GLVertexBuffer::GLVertex2DLayout), sizeof(GLVertex2D));
@@ -1007,8 +1033,56 @@ private:
         vbo->draw(GL_TRIANGLES, 0, 6);
         glDisable(GL_BLEND);
         vbo->unbindArrays();
-        ++portalDraws;
-        effects->addRepaint(rect);
+    }
+
+    void paintMaxShadow(const RenderTarget &target, const RenderViewport &view,
+                        EffectWindow *window, const Region &damage, float opacity) {
+        if (!window || !window->screen() || window->isFullScreen() || window->isDeleted() || opacity <= 0.05f) return;
+        const Rect geo = window->frameGeometry().rounded();
+        const Rect sgeo = window->screen()->geometry();
+        const int leftGap = std::clamp(geo.left() - sgeo.left(), 0, 8);
+        const int rightGap = std::clamp(sgeo.right() - geo.right(), 0, 8);
+        const int bottomGap = std::clamp(sgeo.bottom() - geo.bottom(), 0, 8);
+        if (leftGap < 2 && rightGap < 2 && bottomGap < 2) return;
+        if (!ensureContour()) return;
+
+        struct ShadowStrip { Rect rect; float side; float alpha; };
+        const std::array<ShadowStrip, 3> strips{{
+            {leftGap >= 2 ? Rect(geo.left() - leftGap, geo.top(), leftGap, geo.height()) : Rect(), -3.0f, 0.20f * opacity},
+            {rightGap >= 2 ? Rect(geo.right(), geo.top(), rightGap, geo.height()) : Rect(), 3.0f, 0.20f * opacity},
+            {bottomGap >= 2 ? Rect(geo.left() - leftGap, geo.bottom(), geo.width() + leftGap + rightGap, bottomGap) : Rect(), 4.0f, 0.28f * opacity},
+        }};
+        for (const auto &s : strips) {
+            if (s.rect.isEmpty()) continue;
+            if (damage != Region::infinite() && !damage.intersects(view.mapToDeviceCoordinatesAligned(s.rect))) continue;
+            drawPortalQuad(target, view, s.rect, s.side, s.alpha, 0.0f, QVector3D(0, 0, 0));
+        }
+    }
+
+    void paintPortal(const RenderTarget &target, const RenderViewport &view, LogicalOutput *screen) {
+        auto it = portals.find(screen);
+        if (it == portals.end()) return;
+        if (!ensureContour()) {
+            portals.erase(it);
+            return;
+        }
+        const auto now = WindowEdges::Clock::now();
+        auto &list = it.value();
+        for (int i = list.size() - 1; i >= 0; --i) {
+            const auto &item = list[i];
+            const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - item.started).count();
+            if (elapsed >= item.durationMs) {
+                effects->addRepaint(item.rect);
+                list.removeAt(i);
+                continue;
+            }
+            const float t = float(elapsed) / item.durationMs;
+            const float intensity = (t < 0.22f ? (t / 0.22f) : std::pow(1.0f - (t - 0.22f) / 0.78f, 1.35f)) * item.strength;
+            drawPortalQuad(target, view, item.rect, item.side, intensity, t, item.tint);
+            ++portalDraws;
+            effects->addRepaint(item.rect);
+        }
+        if (list.isEmpty()) portals.erase(it);
     }
 
     // 窗口可能先于首份布局出现。收到新范围后仅重绘该窗口，关闭时清掉记录。
@@ -1110,15 +1184,17 @@ private Q_SLOTS:
         LogicalOutput *target = effects->activeScreen();
         if (!target) return;
         const Rect geo = target->geometry();
-        const int mode = previewStep++ % 3;
+        const int mode = previewStep++ % 4;
         const auto now = WindowEdges::Clock::now();
-        if (mode == 2) {
+        if (mode == 3) {
+            const QVector3D tint = accents.value(target->name(), QVector3D(0.49f, 0.78f, 1.0f));
+            triggerPerimeterGlow(target, tint, 480.0f, 0.58f, 14);
+        } else if (mode == 2) {
             // 底部电源脉冲预览（翡翠绿）
             const int thick = 22;
             const int span = std::clamp(int(geo.width() * 0.56), 240, geo.width());
             const Rect rect(geo.x() + (geo.width() - span) / 2, geo.bottom() - thick, span, thick);
-            portals.insert(target, {rect, 2.0f, QVector3D(0.42f, 0.92f, 0.70f), now, 520.0f});
-            effects->addRepaint(rect);
+            setPortal(target, {{rect, 2.0f, QVector3D(0.42f, 0.92f, 0.70f), now, 520.0f, 1.0f}});
         } else {
             // 左右虚拟桌面边界弹性光晕预览（壁纸主色）
             const bool atStart = (mode == 0);
@@ -1127,9 +1203,17 @@ private Q_SLOTS:
             const int y = geo.y() + (geo.height() - span) / 2;
             const Rect rect(atStart ? geo.left() : geo.right() - thick, y, thick, span);
             const QVector3D tint = accents.value(target->name(), QVector3D(0.49f, 0.78f, 1.0f));
-            portals.insert(target, {rect, atStart ? -1.0f : 1.0f, tint, now, 420.0f});
-            effects->addRepaint(rect);
+            setPortal(target, {{rect, atStart ? -1.0f : 1.0f, tint, now, 420.0f, 1.0f}});
         }
+    }
+
+    void edgeBreath(float r, float g, float b, int durationMs) {
+        if (!edgeGlowEnabled || effects->isScreenLocked()) return;
+        LogicalOutput *target = activeFocusScreen();
+        if (!target) target = effects->activeScreen();
+        if (!target) return;
+        const QVector3D tint(std::clamp(r, 0.0f, 1.0f), std::clamp(g, 0.0f, 1.0f), std::clamp(b, 0.0f, 1.0f));
+        triggerPerimeterGlow(target, tint, float(std::clamp(durationMs, 240, 1000)), 0.60f, 16);
     }
 
     void upowerChanged(const QString &iface, const QVariantMap &changed, const QStringList &) {
@@ -1144,8 +1228,7 @@ private Q_SLOTS:
             const int thick = 22;
             const int span = std::clamp(int(geo.width() * 0.56), 240, geo.width());
             const Rect rect(geo.x() + (geo.width() - span) / 2, geo.bottom() - thick, span, thick);
-            portals.insert(screen, {rect, 2.0f, tint, now, 520.0f});
-            effects->addRepaint(rect);
+            setPortal(screen, {{rect, 2.0f, tint, now, 520.0f, 1.0f}});
         }
     }
 

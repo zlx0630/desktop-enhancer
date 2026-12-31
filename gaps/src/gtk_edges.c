@@ -66,8 +66,12 @@ static gboolean transparent(GtkWidget *widget, cairo_t *cr, gpointer data)
 static gboolean reserve_edge(GdkMonitor *monitor, GtkLayerShellEdge edge, int gap)
 {
     // 1. 将透明窗口固定在指定屏幕的一条边上，优先保留顶栏占用的区域。
+    //    左/右/底边整条铺满并拦截误点（不开启鼠标穿透），防止甩边操作点空导致当前窗口失焦。
+    const bool stretch = (edge != GTK_LAYER_SHELL_EDGE_TOP);
     GtkWidget *widget = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     GtkWindow *window = GTK_WINDOW(widget);
+    gtk_window_set_accept_focus(window, FALSE);
+    g_object_set_data(G_OBJECT(window), "edge", GINT_TO_POINTER((int)edge + 1));
     gtk_layer_init_for_window(window);
     gtk_layer_set_namespace(window, "plasma-window-gaps");
     gtk_layer_set_monitor(window, monitor);
@@ -75,9 +79,21 @@ static gboolean reserve_edge(GdkMonitor *monitor, GtkLayerShellEdge edge, int ga
     gtk_layer_set_layer(window, GTK_LAYER_SHELL_LAYER_BOTTOM);
     gtk_layer_set_keyboard_mode(window, GTK_LAYER_SHELL_KEYBOARD_MODE_NONE);
     gtk_layer_set_anchor(window, edge, TRUE);
+    if (edge == GTK_LAYER_SHELL_EDGE_LEFT || edge == GTK_LAYER_SHELL_EDGE_RIGHT) {
+        gtk_layer_set_anchor(window, GTK_LAYER_SHELL_EDGE_TOP, TRUE);
+        gtk_layer_set_anchor(window, GTK_LAYER_SHELL_EDGE_BOTTOM, TRUE);
+        gtk_window_set_default_size(window, gap, 0);
+        gtk_widget_set_size_request(widget, gap, -1);
+    } else if (edge == GTK_LAYER_SHELL_EDGE_BOTTOM) {
+        gtk_layer_set_anchor(window, GTK_LAYER_SHELL_EDGE_LEFT, TRUE);
+        gtk_layer_set_anchor(window, GTK_LAYER_SHELL_EDGE_RIGHT, TRUE);
+        gtk_window_set_default_size(window, 0, gap);
+        gtk_widget_set_size_request(widget, -1, gap);
+    } else {
+        gtk_window_set_default_size(window, gap, gap);
+        gtk_widget_set_size_request(widget, gap, gap);
+    }
     gtk_layer_set_exclusive_zone(window, gap);
-    gtk_window_set_default_size(window, gap, gap);
-    gtk_widget_set_size_request(widget, gap, gap);
     gtk_window_set_decorated(window, FALSE);
     gtk_widget_set_visual(widget, gdk_screen_get_rgba_visual(gtk_widget_get_screen(widget)));
     gtk_widget_set_app_paintable(widget, TRUE);
@@ -92,8 +108,8 @@ static gboolean reserve_edge(GdkMonitor *monitor, GtkLayerShellEdge edge, int ga
         return FALSE;
     }
 
-    // 3. 正常显示后允许鼠标穿透，窗口意外消失时再检查边距。
-    gdk_window_set_pass_through(gtk_widget_get_window(widget), TRUE);
+    // 3. 顶边保持鼠标穿透以免影响顶部面板，左/右/底边接收误点但不抢焦点；意外消失时再检查边距。
+    if (!stretch) gdk_window_set_pass_through(gtk_widget_get_window(widget), TRUE);
     g_signal_connect_swapped(widget, "unmap", G_CALLBACK(schedule_check), NULL);
     return TRUE;
 }
@@ -101,14 +117,23 @@ static gboolean reserve_edge(GdkMonitor *monitor, GtkLayerShellEdge edge, int ga
 /**
  * 型号在热插拔后补齐时直接更新既有表面，避免窗口抖动。
  * @param window 已映射的占位窗口
+ * @param edge 对应的逻辑边缘
  * @param gap 更新后的预留量，单位为逻辑像素
  */
-static void update_edge(GtkWindow *window, int gap)
+static void update_edge(GtkWindow *window, GtkLayerShellEdge edge, int gap)
 {
     if (gtk_layer_get_exclusive_zone(window) == gap) return;
     gtk_layer_set_exclusive_zone(window, gap);
-    gtk_widget_set_size_request(GTK_WIDGET(window), gap, gap);
-    gtk_window_resize(window, gap, gap);
+    if (edge == GTK_LAYER_SHELL_EDGE_LEFT || edge == GTK_LAYER_SHELL_EDGE_RIGHT) {
+        gtk_widget_set_size_request(GTK_WIDGET(window), gap, -1);
+        gtk_widget_queue_resize(GTK_WIDGET(window));
+    } else if (edge == GTK_LAYER_SHELL_EDGE_BOTTOM) {
+        gtk_widget_set_size_request(GTK_WIDGET(window), -1, gap);
+        gtk_widget_queue_resize(GTK_WIDGET(window));
+    } else {
+        gtk_widget_set_size_request(GTK_WIDGET(window), gap, gap);
+        gtk_window_resize(window, gap, gap);
+    }
 }
 
 /**
@@ -140,15 +165,16 @@ static gboolean check_edges(gpointer data)
         if (!gtk_layer_is_layer_window(window)) continue;
         GdkMonitor *monitor = gtk_layer_get_monitor(window);
         EdgePlan *edges = g_hash_table_lookup(screens, monitor);
-        GtkLayerShellEdge edge = GTK_LAYER_SHELL_EDGE_LEFT;
-        while (edge < GTK_LAYER_SHELL_EDGE_ENTRY_NUMBER && !gtk_layer_get_anchor(window, edge)) edge++;
+        int stored = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(window), "edge")) - 1;
+        GtkLayerShellEdge edge = (stored >= 0 && stored < GTK_LAYER_SHELL_EDGE_ENTRY_NUMBER)
+            ? (GtkLayerShellEdge)stored : GTK_LAYER_SHELL_EDGE_ENTRY_NUMBER;
         if (!edges || edge == GTK_LAYER_SHELL_EDGE_ENTRY_NUMBER || !edges->px[edge]
                 || !gtk_widget_get_mapped(GTK_WIDGET(window)) || !gtk_layer_get_zwlr_layer_surface_v1(window)) {
             g_signal_handlers_disconnect_by_func(window, G_CALLBACK(schedule_check), NULL);
             gtk_widget_destroy(GTK_WIDGET(window));
             continue;
         }
-        update_edge(window, edges->px[edge]);
+        update_edge(window, edge, edges->px[edge]);
         edges->px[edge] = 0;
     }
     g_list_free(windows);

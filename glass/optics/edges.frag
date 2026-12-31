@@ -24,6 +24,24 @@ vec4 sheet(vec4 paper, float inset, float start, float end) {
 
 void main() {
     if (portal.x != 0.0) {
+        if (abs(portal.x) >= 2.5) {
+            // 最大化窗口外留白内的柔和投影：仅在窗口外侧衰减，两端平滑收口。
+            float dist;
+            float taper;
+            if (portal.x < -2.5) {
+                dist = max(0.0, box.z - pixel.x);
+                taper = smoothstep(0.0, 14.0, pixel.y) * smoothstep(0.0, 14.0, box.w - pixel.y);
+            } else if (portal.x < 3.5) {
+                dist = max(0.0, pixel.x);
+                taper = smoothstep(0.0, 14.0, pixel.y) * smoothstep(0.0, 14.0, box.w - pixel.y);
+            } else {
+                dist = max(0.0, pixel.y);
+                taper = smoothstep(0.0, 18.0, pixel.x) * smoothstep(0.0, 18.0, box.z - pixel.x);
+            }
+            float alpha = clamp(exp(-dist * 0.56) * portal.y * taper, 0.0, 1.0);
+            fragColor = vec4(0.0, 0.0, 0.0, alpha);
+            return;
+        }
         bool verticalSeam = abs(portal.x) < 1.5;
         float dist = verticalSeam
             ? (portal.x > 0.0 ? (box.z - pixel.x) : pixel.x)

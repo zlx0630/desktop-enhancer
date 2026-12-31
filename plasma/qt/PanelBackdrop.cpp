@@ -477,6 +477,19 @@ public:
         QDBusConnection::sessionBus().send(message);
     }
 
+    /**
+     * 重要聊天未读消息到达时，通知合成器在当前活动屏四周留白轻呼吸一次。
+     * @param color 与消息岛一致的未读提示色
+     * @param durationMs 单次呼吸持续时间（毫秒）
+     */
+    Q_INVOKABLE void publishEdgeBreath(const QColor &color, int durationMs) {
+        if (!color.isValid()) return;
+        auto message = QDBusMessage::createTargetedSignal(QStringLiteral("org.kde.KWin"),
+            QStringLiteral("/DesktopEnhancer"), QStringLiteral("org.desktopenhancer.Desktop.Optics"), QStringLiteral("EdgeBreath"));
+        message << float(color.redF()) << float(color.greenF()) << float(color.blueF()) << durationMs;
+        QDBusConnection::sessionBus().send(message);
+    }
+
 signals:
     void panelChanged();
     void enabledChanged();
