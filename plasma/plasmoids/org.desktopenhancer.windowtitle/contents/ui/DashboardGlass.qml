@@ -55,36 +55,34 @@ Item {
         value: 0.35 + 0.65 * dashboard.reveal
         restoreMode: Binding.RestoreBindingOrValue
     }
-    // 保留字形与不透明应用图标的透明度差异，便于合成器只调整字色
-    readonly property bool adaptive: ready && Ambient.Optics.registered
-    // 在暗底保留清晰的浅字，浅底由共享前景着色器调整
-    readonly property color ink: "#d6ffffff"
+    // Launchpad 风格：在原生模糊上叠柔暗毛玻璃遮罩，统一清晰纯白字，避免黑白拼缝出现阴阳字。
+    readonly property color ink: "#f5ffffff"
     Binding {
         target: dashboard.parent?.Kirigami.Theme ?? null
         property: "textColor"
-        when: dashboard.adaptive && !!target
+        when: dashboard.ready && !!target
         value: dashboard.ink
         restoreMode: Binding.RestoreBindingOrValue
     }
     Binding {
         target: dashboard.search?.color !== undefined ? dashboard.search : null
         property: "color"
-        when: dashboard.adaptive && !!target
+        when: dashboard.ready && !!target
         value: dashboard.ink
         restoreMode: Binding.RestoreBindingOrValue
     }
     Binding {
         target: dashboard.search?.placeholderTextColor !== undefined ? dashboard.search : null
         property: "placeholderTextColor"
-        when: dashboard.adaptive && !!target
-        value: "#acffffff"
+        when: dashboard.ready && !!target
+        value: "#b8ffffff"
         restoreMode: Binding.RestoreBindingOrValue
     }
     // 全部应用的字母标题有独立配色。只绑定分组标题，避免遍历每个应用的委托。
     readonly property Item groups: row?.children[2]?.visibleGrid?.children.find(item => item instanceof Flickable)
         ?.contentItem?.children.find(item => item instanceof Column) ?? null
     Instantiator {
-        active: dashboard.adaptive && !!dashboard.groups
+        active: dashboard.ready && !!dashboard.groups
         model: [...(dashboard.groups?.children ?? [])]
         delegate: QtObject {
             id: section
@@ -94,7 +92,7 @@ Item {
                 target: section.modelData?.children?.find(item => item.text !== undefined) ?? null
                 property: "opacity"
                 when: !!target
-                value: 0.84
+                value: 0.90
                 restoreMode: Binding.RestoreBindingOrValue
             }
         }
@@ -103,7 +101,7 @@ Item {
     readonly property Item categories: row?.children[3]?.children.find(
         item => item.contentItem instanceof ListView)?.contentItem ?? null
     Instantiator {
-        active: dashboard.adaptive
+        active: dashboard.ready
         model: [
             dashboard.categories,
             ...(dashboard.row?.children[0]?.children.map(item => item.view) ?? []),
@@ -127,7 +125,7 @@ Item {
         target: dashboard.shade
         property: "color"
         when: dashboard.ready
-        value: "#91000000"
+        value: "#a60b0e14"
         restoreMode: Binding.RestoreBindingOrValue
     }
     Binding {

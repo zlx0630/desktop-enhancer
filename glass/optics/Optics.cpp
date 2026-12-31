@@ -164,10 +164,8 @@ QList<Rect> shapes(EffectWindow *window, Frame &frame) {
     auto *internal = window->internalWindow();
     // Plasma 会将声明为 ToolTip 的切换器改为 SplashScreen。通过内部弹窗和圆角模糊属性识别。
     const bool tabbox = internal && window->isPopupWindow() && internal->inherits("PlasmaQuick::Dialog");
-    // 全屏启动器与桌面由同一进程绘制，只处理跳过任务切换的普通全屏窗口。
-    frame.launcher = name == QLatin1String("plasmashell org.kde.plasmashell") &&
-        window->isFullScreen() && window->isNormalWindow() && window->isSkipSwitcher();
-    if (!panel && !settings && !popup && !tabbox && !ime && !krunner && !frame.launcher) return {};
+    // 全屏启动器由 DashboardGlass 直接在原生模糊上叠加柔暗遮罩与统一白字，避免阴阳字和整屏离屏拷贝。
+    if (!panel && !settings && !popup && !tabbox && !ime && !krunner) return {};
 
     // 2. 用窗口内容区裁切无限或越界遮罩，排除阴影和装饰。
     RegionF region;
@@ -178,10 +176,6 @@ QList<Rect> shapes(EffectWindow *window, Frame &frame) {
     }
     const RectF content = window->contentsRect();
     // X11 模糊遮罩由 KWin 的 X 属性处理，Wayland 表面不一定暴露对应区域。
-    if (frame.launcher) {
-        frame.step = 8;
-        return {window->frameGeometry().rounded()};
-    }
     if (region.isEmpty() && xCandidate && content.width() > 32 && content.height() > 32) {
         region = RegionF(content.adjusted(16, 16, -16, -16));
     } else {
