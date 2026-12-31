@@ -94,33 +94,30 @@ Shape {
             focalX: centerX
             focalY: centerY
             centerRadius: lens.height * 1.12 * lens.stretch
-            GradientStop { position: 0; color: "#36ffffff" }
-            GradientStop { position: 0.36; color: "#1cffffff" }
+            GradientStop { position: 0; color: "#20ffffff" }
+            GradientStop { position: 0.35; color: "#12ffffff" }
             GradientStop { position: 0.72; color: "#16000000" }
             GradientStop { position: 1; color: "transparent" }
         }
     }
 
-    // 内置玻璃与旧版 Colorizer 均开启指针曲面追光边，移开即散。
+    // 旧版 Colorizer 保留指针边光。无描边的分段玻璃悬停时只显示上方柔光。
     Reflection {
         fillRule: ShapePath.OddEvenFill
         fillColor: "transparent"
-        fillGradient: edgeLight
+        fillGradient: lens.background?.border.width === 0 ? null : edgeLight
         // 贴近指针的轮廓高光，沿背光方向平滑转暗
         property RadialGradient edgeLight: RadialGradient {
             centerX: lens.focusPoint.x - lens.x
             centerY: lens.focusPoint.y * lens.stretch
             focalX: centerX
             focalY: centerY
-            centerRadius: lens.height * 1.15 * lens.stretch
-            GradientStop { position: 0; color: "#b8ffffff" }
-            GradientStop { position: 0.42; color: "#48ffffff" }
-            GradientStop { position: 0.78; color: "#28000000" }
+            centerRadius: lens.height * 1.04 * lens.stretch
+            GradientStop { position: 0; color: "#66ffffff" }
+            GradientStop { position: 0.52; color: "#26ffffff" }
+            GradientStop { position: 0.82; color: "#37000000" }
             GradientStop { position: 1; color: "transparent" }
         }
-        Surface {
-            x: lens.background?.border.width === 0 ? 1.5 : 1
-            y: lens.background?.border.width === 0 ? 1.5 : 1
-        }
+        Surface { x: 1; y: 1 }
     }
 }

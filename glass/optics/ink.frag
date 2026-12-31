@@ -32,6 +32,7 @@ uniform float lumaThreshold;
 uniform bool launcher;
 uniform bool plasmaTooltip;
 uniform bool solidSelections;
+uniform float panelFocus;
 uniform vec3 accent;
 // (earGrow, twitchL, twitchR, earGlow)
 uniform vec4 imeEars;
@@ -623,6 +624,7 @@ void main() {
     vec2 pixel = windowBox.xy + vec2(texcoord0.x, 1.0 - texcoord0.y) * windowBox.zw;
     vec4 ink = adapt(texture(sampler, texcoord0), pixel);
     ink = overlayCandidateFx(ink, pixel);
+    if (sectionCount > 0 && panelFocus < 0.999) ink *= clamp(panelFocus, 0.5, 1.0);
     vec4 color = sourceEncodingToNitsInDestinationColorspace(ink);
     fragColor = nitsToDestinationEncoding(adjustSaturation(color) * modulation);
 }

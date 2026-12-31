@@ -93,14 +93,21 @@ Item {
      * @param popup Plasma 已准备显示的提示窗口，缺失必要属性时保持原样
      */
     function present(popup: QtObject): void {
-        // 1. 静音走文字提示，音量和亮度走进度提示。播放器自己的调节带有应用名称。
+        // 1. 静音走文字提示，音量、亮度、麦克风和键盘背光走进度提示。播放器自己的调节带有应用名称。
         const muted = popup.icon === "audio-volume-muted" && popup.showingProgress === false
+        const micMuted = popup.icon === "microphone-sensitivity-muted" && popup.showingProgress === false
         const volume = /^audio-volume-(low|medium|high(-warning|-danger)?)$/.test(popup.icon)
             && !popup.osdAdditionalText
         const brightness = popup.icon === "video-display-brightness"
+        const micLevel = /^microphone-sensitivity-(low|medium|high)$/.test(popup.icon)
+            && popup.showingProgress === true
+            && Number.isFinite(popup.osdValue) && popup.osdMaxValue > 0
+        const kbd = /^(input-)?keyboard-brightness/.test(popup.icon)
+            && popup.showingProgress === true
+            && Number.isFinite(popup.osdValue) && popup.osdMaxValue > 0
         const level = (volume || brightness) && popup.showingProgress === true
             && Number.isFinite(popup.osdValue) && popup.osdMaxValue > 0
-        if (!available || (!muted && !level)) {
+        if (!available || (!muted && !micMuted && !level && !micLevel && !kbd)) {
             hold.stop()
             return
         }
@@ -108,8 +115,8 @@ Item {
         // 2. 连按只更新当前数值和停留时间，系统的超时与多屏亮度合并逻辑继续运行。
         icon = popup.icon
         displayName = brightness ? (popup.osdAdditionalText ?? "") : ""
-        maximum = muted ? 100 : popup.osdMaxValue
-        percent = muted ? 0 : Math.max(0, Math.min(maximum, popup.osdValue))
+        maximum = (muted || micMuted) ? 100 : popup.osdMaxValue
+        percent = (muted || micMuted) ? 0 : Math.max(0, Math.min(maximum, popup.osdValue))
         hold.restart()
         popup.visible = false
     }
@@ -126,8 +133,8 @@ Item {
     Behavior on progress {
         enabled: meter.available && Kirigami.Units.shortDuration > 0
         NumberAnimation {
-            duration: Math.round(Kirigami.Units.shortDuration * (meter.inlineSlot ? 1 : 1.5))
-            easing.type: Easing.OutCubic
+            duration: Math.round(Kirigami.Units.shortDuration * (meter.inlineSlot ? 1 : 1.65))
+            easing.type: Easing.OutQuint
         }
     }
 
@@ -154,7 +161,9 @@ Item {
                 scale: symbol.width / 24
                 ShapePath {
                     fillColor: "transparent"
-                    strokeColor: "white"
+                    strokeColor: meter.icon === "microphone-sensitivity-muted"
+                        || (meter.icon.startsWith("microphone-sensitivity") && meter.percent === 0)
+                        ? "#ff8b7b" : "white"
                     strokeWidth: 2
                     capStyle: ShapePath.RoundCap
                     joinStyle: ShapePath.RoundJoin
@@ -162,6 +171,13 @@ Item {
                         path: {
                             if (meter.icon === "video-display-brightness")
                                 return "M7.5 12a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0 -9 0 M12 1v3m0 16v3 M1 12h3m16 0h3 M4 4l2 2m12 12 2 2 M20 4l-2 2 M6 18l-2 2"
+                            if (meter.icon.startsWith("microphone-sensitivity")) {
+                                const mic = "M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1 -6 0z M5 11a7 7 0 0 0 14 0 M12 18v3 M9 21h6"
+                                return (meter.percent === 0 || meter.icon === "microphone-sensitivity-muted")
+                                    ? mic + " M4 4l16 16" : mic
+                            }
+                            if (/^(input-)?keyboard-brightness/.test(meter.icon))
+                                return "M3 13h18v6H3z M6 16h2 M10 16h4 M16 16h2 M12 4v3 M6.5 6.5l2 2 M17.5 6.5l-2 2 M4 10h2 M18 10h2"
                             const speaker = "M3 9h4l5-5v16l-5-5H3z"
                             if (meter.percent === 0) return speaker + " M16 9l6 6m0-6l-6 6"
                             return speaker + (meter.percent <= 25 ? " M16 8q4 4 0 8" : " M16 8q4 4 0 8 M19 5q6 7 0 14")
@@ -255,14 +271,14 @@ Item {
         radius: height / 2
         color: "transparent"
         border.width: 1.5
-        border.color: Qt.alpha(powerWaveOverlay.waveColor, Math.sin(Math.PI * meter.powerSweep) * 0.88)
+        border.color: Qt.alpha(powerWaveOverlay.waveColor, Math.sin(Math.PI * meter.powerSweep) * 0.56)
         clip: true
         visible: powerWaveAnim.running && !!meter.anchorItem?.visible
         Rectangle {
             width: Math.max(56, parent.width * 0.62)
             height: parent.height
             x: -width + (parent.width + width) * meter.powerSweep
-            opacity: Math.sin(Math.PI * meter.powerSweep) * 0.72
+            opacity: Math.sin(Math.PI * meter.powerSweep) * 0.62
             gradient: Gradient {
                 orientation: Gradient.Horizontal
                 GradientStop { position: 0; color: "transparent" }
@@ -275,11 +291,11 @@ Item {
             height: 2
             anchors.top: parent.top
             x: -width + (parent.width + width) * meter.powerSweep
-            opacity: Math.sin(Math.PI * meter.powerSweep) * 0.96
+            opacity: Math.sin(Math.PI * meter.powerSweep) * 0.72
             gradient: Gradient {
                 orientation: Gradient.Horizontal
                 GradientStop { position: 0; color: "transparent" }
-                GradientStop { position: 0.5; color: Qt.tint(powerWaveOverlay.waveColor, "#b8ffffff") }
+                GradientStop { position: 0.5; color: Qt.tint(powerWaveOverlay.waveColor, "#88ffffff") }
                 GradientStop { position: 1; color: "transparent" }
             }
         }

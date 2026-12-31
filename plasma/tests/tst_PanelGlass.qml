@@ -120,6 +120,7 @@ Item {
                     property QtObject applet: QtObject {
                         property var plasmoid: ({pluginName: "com.zlx.lxpanellyrics"})
                         property bool contentVisible: false
+                        property var playerSnapshot: ({playback: "paused"})
                     }
                     implicitWidth: applet.contentVisible ? 74 : 0
                     implicitHeight: 24
@@ -155,8 +156,12 @@ Item {
                 }
             }
             Item {
+                id: statusMock
                 objectName: "messageIslandClock"
                 property Item preview: message
+                property int unread: 0
+                property string unreadTone: "system"
+                property bool inhibited: false
             }
             Item {
                 id: message
@@ -659,6 +664,37 @@ Item {
                 compare(lyrics.Layout.leftMargin, shown ? 13 : 0)
                 compare(lyrics.Layout.rightMargin, shown ? 10 : 0)
             }
+        }
+
+        function test_statusAndLyricsTint() {
+            const plate = glass.surface
+            lyrics.applet.playerSnapshot = ({playback: "playing"})
+            lyrics.applet.contentVisible = true
+            tryCompare(lyrics, "width", 74)
+            tryVerify(() => plate.sections.length === 5)
+            const clockIdx = plate.sections.findIndex(b => b.x === plate.capsule.x)
+            const lyricsIdx = plate.sections.findIndex(b => b.x === plate.lyrics.x)
+            verify(clockIdx >= 0 && lyricsIdx >= 0)
+            const repeater = plate.children.find(c => c.count === plate.sections.length && typeof c.itemAt === "function")
+            verify(repeater)
+            tryVerify(() => Math.abs(repeater.itemAt(lyricsIdx).tint.a - 0.18) < 0.02)
+
+            statusMock.unreadTone = "chat"
+            statusMock.unread = 2
+            tryVerify(() => repeater.itemAt(clockIdx).tint.a > 0.4 && repeater.itemAt(clockIdx).tint.r > 0.8)
+
+            statusMock.unreadTone = "system"
+            statusMock.unread = 1
+            tryVerify(() => repeater.itemAt(clockIdx).tint.a > 0.4)
+
+            statusMock.unread = 0
+            statusMock.inhibited = true
+            tryVerify(() => Math.abs(repeater.itemAt(clockIdx).tint.a - 0.36) < 0.02 && repeater.itemAt(clockIdx).tint.b > 0.8)
+
+            statusMock.inhibited = false
+            lyrics.applet.contentVisible = false
+            lyrics.applet.playerSnapshot = ({playback: "paused"})
+            tryCompare(lyrics, "width", 0)
         }
 
         function test_geometryAndRestore() {

@@ -415,6 +415,21 @@ Item {
      */
     readonly property Item status: grid?.parent?.children.find(
         item => item?.objectName === "messageIslandClock") ?? null
+    // 新未读消息到达时只播放一次温和边缘呼吸光，结束后零开销。
+    property real clockPulse: 0
+    property int lastUnread: 0
+    readonly property int currentUnread: status?.unread ?? 0
+    onCurrentUnreadChanged: {
+        if (currentUnread > lastUnread && transitionDuration > 0 && !overlay)
+            unreadPulseAnim.restart()
+        lastUnread = currentUnread
+    }
+    SequentialAnimation {
+        id: unreadPulseAnim
+        loops: 1
+        NumberAnimation { target: glass; property: "clockPulse"; from: 0; to: 1; duration: 340; easing.type: Easing.OutSine }
+        NumberAnimation { target: glass; property: "clockPulse"; from: 1; to: 0; duration: 520; easing.type: Easing.InOutSine }
+    }
     // 当前时钟上的通知预览，副屏可能没有
     readonly property Item preview: status?.preview ?? null
     readonly property Item meter: grid?.parent?.children.find(item => item?.objectName === "clockMeter") ?? null
@@ -496,7 +511,9 @@ Item {
         readonly property int markerTop: tasks.width > 0 && tasks.height >= 28
             && (taskCell?.applet?.taskList?.rows ?? 1) === 1 ? Math.round(tasks.bottom) - 5 : -1
         // 歌词只在实际播放时出现
-        readonly property rect lyrics: box(glass.lyricsPlugins.map(id => cells[id]).find(Boolean) ?? null, 7)
+        readonly property Item lyricsCell: glass.lyricsPlugins.map(id => cells[id]).find(Boolean) ?? null
+        readonly property bool lyricsPlaying: lyricsCell?.applet?.playerSnapshot?.playback === "playing"
+        readonly property rect lyrics: box(lyricsCell, 7)
         // 托盘自身已包含折叠箭头。仅合并相邻的显示桌面按钮，兼容反向布局与单独移除组件
         readonly property var systemSections: {
             const tray = box(cells["org.kde.plasma.systemtray"] ?? null, 3)
@@ -564,11 +581,24 @@ Item {
                 outlined: false
                 // 扩展消息时加强弧面明暗，合成器未接管时沿用原有的深色底。
                 readonly property bool clockSection: plate.clock.width > 0 && bounds.x === plate.capsule.x
+                readonly property bool lyricsSection: plate.lyrics.width > 0 && bounds.x === plate.lyrics.x
                 density: glass.alpha + (glass.overlay && clockSection ? 0.13 : 0)
                 curveOpacity: refracting ? density * 0.53 : 0
-                // 未读只改变时钟这一段的染色，时钟数字、预览和角标都保留原入口
-                tint: clockSection && !glass.overlay && glass.status?.unread > 0
-                    ? Qt.alpha(selectionColor(1, Kirigami.Theme.highlightColor), 0.54) : "transparent"
+                // 未读按来源轻微分色（聊天暖色 / 系统主题色），免打扰用靛紫磨砂，播放中的歌词给轻氛围底色。
+                tint: {
+                    if (clockSection && !glass.overlay) {
+                        if ((glass.status?.unread ?? 0) > 0) {
+                            const pulse = glass.clockPulse * 0.12
+                            return glass.status?.unreadTone === "chat"
+                                ? Qt.alpha("#e8845c", 0.48 + pulse)
+                                : Qt.alpha(selectionColor(1, Kirigami.Theme.highlightColor), 0.50 + pulse)
+                        }
+                        if (glass.status?.inhibited) return Qt.alpha("#7b6cf6", 0.36)
+                    }
+                    if (lyricsSection && plate.lyricsPlaying)
+                        return Qt.alpha(selectionColor(1, Kirigami.Theme.highlightColor), 0.18)
+                    return "transparent"
+                }
                 Behavior on tint {
                     enabled: glass.transitionDuration > 0
                     ColorAnimation { duration: glass.transitionDuration }
@@ -586,13 +616,19 @@ Item {
             property Item lastSection: null
             parent: lastSection ?? plate
             // 仅移动一个光斑。命中判断与底图共用逻辑坐标，不向应用图标转发事件
+            // 合成器接管时不在强染色胶囊（未读/免打扰）上叠加白光斑，避免亮壁纸下误判为白字反色产生花斑；
+            // 播放歌词的轻氛围染色（a <= 0.25）保留悬停光斑。
             readonly property Item hoveredSection: {
                 if (!position) return null
                 const index = plate.sections.findIndex(box => position.x >= box.x && position.x < box.right
                     && position.y >= box.y && position.y < box.bottom)
-                return index >= 0 && index < pieces.count ? pieces.itemAt(index) : null
+                const section = index >= 0 && index < pieces.count ? pieces.itemAt(index) : null
+                return section && !(Ambient.Optics.registered && section.tint.a > 0.25) ? section : null
             }
-            onHoveredSectionChanged: if (hoveredSection) lastSection = hoveredSection
+            onHoveredSectionChanged: {
+                if (hoveredSection) lastSection = hoveredSection
+                else if (Ambient.Optics.registered && lastSection?.tint?.a > 0.25) lastSection = null
+            }
         }
     }
 }

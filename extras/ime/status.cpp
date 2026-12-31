@@ -96,20 +96,23 @@ public:
                 if (caps) state = 3;
                 constexpr const char *labels[] = {"", "中", "EN", "A"};
                 const std::string label = labels[state];
-                panel.setOverlayMessage(Text(label, TextFormatFlag::DontCommit));
+                // 先发出并 flush ModeHint，再提交面板文本，减少首帧与 Wayland 表面到达顺序竞态。
                 owner_ = ic->watch();
                 notify(state);
+                panel.setOverlayMessage(Text(label, TextFormatFlag::DontCommit));
 
                 // 3. 只清理本次短提示，后续的候选词和其他状态提示不受影响。
+                //    自然到期先解除 owner_，避免在 Wayland 隐藏前抢先发出 ModeHint(0) 闪回原框。
                 auto *hint = ic->propertyFor(&hints_);
                 hint->expiry = instance->eventLoop().addTimeEvent(
                     CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + 600000, 1000,
-                    [weak = ic->watch(), label](EventSourceTime *, uint64_t) {
+                    [this, alive = alive_, weak = ic->watch(), label](EventSourceTime *, uint64_t) {
                         if (auto *ctx = weak.get()) {
                             auto &current = ctx->inputPanel();
                             const auto &message = current.overlayMessage();
                             if (message.size() == 1 && message.stringAt(0) == label
                                 && message.formatAt(0).test(TextFormatFlag::DontCommit)) {
+                                if (*alive && owner_.get() == ctx) owner_.unwatch();
                                 current.setOverlayMessage(Text());
                                 ctx->updateUserInterface(UserInterfaceComponent::InputPanel);
                             }
@@ -119,6 +122,7 @@ public:
                 hint->expiry->setOneShot();
             });
     }
+    ~StatusLabel() override { *alive_ = false; }
     // 移走模块配置后允许原进程立即停用，避免为了回退断开 KWin 的输入通道。
     void reloadConfig() override {
         enabled_ = !StandardPaths::global().locate(StandardPathsType::PkgData, "addon/enhancermodeseal.conf").empty();
@@ -142,6 +146,7 @@ private:
         signal.setDestination("org.kde.KWin");
         signal << state;
         signal.send();
+        bus->flush();
     }
 
     /**
@@ -172,6 +177,7 @@ private:
     }
 
     Instance *instance_;
+    std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
     TrackableObjectReference<InputContext> owner_;
     int lastRow_ = -1;
     int lastTotal_ = 0;

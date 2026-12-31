@@ -197,6 +197,7 @@ Item {
     Item {
         id: arrivalSheen
         anchors.fill: parent
+        anchors.margins: 1
         z: 10
         enabled: false
         visible: sweepAnim.running
@@ -205,11 +206,11 @@ Item {
             width: Math.min(130, island.width * 0.50)
             height: island.height
             x: island.width - (island.width + width) * island.arrivalSweep
-            opacity: Math.sin(Math.PI * island.arrivalSweep) * 0.68
+            opacity: Math.sin(Math.PI * island.arrivalSweep) * 0.42
             gradient: Gradient {
                 orientation: Gradient.Horizontal
                 GradientStop { position: 0; color: "transparent" }
-                GradientStop { position: 0.5; color: Qt.tint(island.sheenAccent, "#c4ffffff") }
+                GradientStop { position: 0.5; color: Qt.tint(island.sheenAccent, "#a8ffffff") }
                 GradientStop { position: 1; color: "transparent" }
             }
         }
@@ -218,11 +219,11 @@ Item {
             height: 2
             anchors.top: parent.top
             x: island.width - (island.width + width) * island.arrivalSweep
-            opacity: Math.sin(Math.PI * island.arrivalSweep) * 0.95
+            opacity: Math.sin(Math.PI * island.arrivalSweep) * 0.62
             gradient: Gradient {
                 orientation: Gradient.Horizontal
                 GradientStop { position: 0; color: "transparent" }
-                GradientStop { position: 0.5; color: Qt.tint(island.sheenAccent, "#e0ffffff") }
+                GradientStop { position: 0.5; color: Qt.tint(island.sheenAccent, "#c0ffffff") }
                 GradientStop { position: 1; color: "transparent" }
             }
         }

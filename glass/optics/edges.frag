@@ -38,10 +38,12 @@ void main() {
         return;
     }
     if (top.z > 0.0) {
-        // 两侧用水平切线接回原窗口上沿。窄带的采样中心始终落在这一扇窗口内。
+        // 两侧用水平切线接回原窗口上沿。按曲线斜率自适应抗锯齿宽度，消除 1× 屏斜坡阶梯感。
         float ramp = min(0.49 * box.z, 3.3 * box.w);
         float rise = smoothstep(0.0, ramp, min(pixel.x, box.z - pixel.x));
-        float alpha = smoothstep(-0.45, 0.55, pixel.y - box.w * (1.0 - rise));
+        float signedY = pixel.y - box.w * (1.0 - rise);
+        float aa = max(fwidth(signedY), 1.0);
+        float alpha = smoothstep(-0.55 * aa, 0.55 * aa, signedY);
         vec3 tone = texture(rim, vec2((pixel.x + box.x - top.x) * top.z, 0.5)).rgb;
         fragColor = vec4(tone * alpha, alpha);
     } else if (top.z < 0.0) {

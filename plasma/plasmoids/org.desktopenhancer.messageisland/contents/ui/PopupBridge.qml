@@ -30,14 +30,67 @@ Item {
     // 用户主动打开系统托盘时避免重复展示
     readonly property var center: globals.plasmoidItems.find(item => item?.plasmoid?.containment?.screen === 0)
                                   ?? globals.plasmoidItem
+    // 最新未读来源类型："chat" 或 "system"
+    property string latestUnreadTone: "system"
     Binding {
         target: clockStatus
         property: "unread"
         value: messages.history.unreadNotificationsCount
     }
+    Binding {
+        target: clockStatus
+        property: "unreadTone"
+        value: bridge.latestUnreadTone
+    }
+    Binding {
+        target: clockStatus
+        property: "inhibited"
+        value: !!bridge.globals.inhibited
+    }
+    Connections {
+        target: messages.history
+        function onUnreadNotificationsCountChanged() { bridge.refreshUnreadTone() }
+    }
     Connections {
         target: clockStatus
         function onRequestCenter() { bridge.openCenter() }
+    }
+
+    function classifyTone(entry, name) {
+        return /feishu|lark|wechat|weixin|qq|telegram|slack|discord|dingtalk|element|signal|whatsapp|teams|mattermost/i
+            .test((entry || "") + " " + (name || "")) ? "chat" : "system"
+    }
+
+    function refreshUnreadTone() {
+        const model = messages.history
+        for (let row = 0; row < model.count; ++row) {
+            const index = model.index(row, 0)
+            const time = model.data(index, NM.Notifications.UpdatedRole)
+                      || model.data(index, NM.Notifications.CreatedRole)
+            if (rules.unread(model.data(index, NM.Notifications.ReadRole), time, model.lastRead)) {
+                latestUnreadTone = classifyTone(
+                    model.data(index, NM.Notifications.DesktopEntryRole),
+                    model.data(index, NM.Notifications.ApplicationNameRole))
+                return
+            }
+        }
+        latestUnreadTone = "system"
+    }
+
+    function toggleDoNotDisturb() {
+        const settings = bridge.globals?.notificationSettings
+        if (!settings) return
+        if (bridge.globals.inhibited) {
+            settings.notificationsInhibitedUntil = undefined
+            if (typeof settings.revokeApplicationInhibitions === "function")
+                settings.revokeApplicationInhibitions()
+            settings.save()
+        } else {
+            const until = new Date()
+            until.setFullYear(until.getFullYear() + 1)
+            settings.notificationsInhibitedUntil = until
+            settings.save()
+        }
     }
 
     MessagePopup {
@@ -75,25 +128,22 @@ Item {
      * @return 已交给应用或桌面处理时返回 true，找不到目标时返回 false 供原入口展开阅读
      */
     function openApplication(entry, name, defaultAction) {
-        // 1. 在通知索引和弹窗仍有效时调用应用提供的动作，保留会话定位和激活令牌。
-        if (defaultAction) {
-            defaultAction()
-        } else {
-            // 2. 历史通知优先还原已有窗口，包括最小化和其他虚拟桌面上的窗口。
-            const target = findWindow(entry, name)
-            if (target) {
-                windows.requestActivate(target)
-            } else {
-                // 3. 仅剩托盘时复用 Plasma 的左键激活接口，时钟提供本次点击所在的屏幕。
-                const tray = center?.plasmoid?.containment
-                const anchor = panel?.clockItem
-                if (!anchor || !tray?.systemTrayModel || typeof tray.activate !== "function") return false
-                const service = rules.trayService(tray.systemTrayModel, entry || "", name || "")
-                if (!service) return false
-                tray.activate(service, anchor.mapToGlobal(anchor.width / 2, anchor.height), anchor)
-            }
+        // 1. 先定位已有窗口，再触发应用默认动作，防止动作回调同步改动弹窗或模型。
+        const target = findWindow(entry, name)
+        if (defaultAction) defaultAction()
+        // 2. Wayland 下飞书等应用可能不消费 ActivationToken，仅靠默认动作无法把窗口切回前台；
+        //    已有窗口时同步由任务模型激活（跨虚拟桌面/还原最小化），仅剩托盘且无默认动作时再走托盘唤醒。
+        if (target) {
+            windows.requestActivate(target)
+        } else if (!defaultAction) {
+            const tray = center?.plasmoid?.containment
+            const anchor = panel?.clockItem
+            if (!anchor || !tray?.systemTrayModel || typeof tray.activate !== "function") return false
+            const service = rules.trayService(tray.systemTrayModel, entry || "", name || "")
+            if (!service) return false
+            tray.activate(service, anchor.mapToGlobal(anchor.width / 2, anchor.height), anchor)
         }
-        // 4. 只有成功派发动作才收起列表。
+        // 3. 只有成功派发动作才收起列表。
         if (messages.opened) messages.dialog.visible = false
         return true
     }
@@ -166,6 +216,7 @@ Item {
         const title = plain(popup.summary) || name
         const body = plain(popup.body)
         // 2. 使用原始通知编号与桌面条目合并，不依赖应用名白名单。
+        latestUnreadTone = classifyTone(popup.desktopEntry, name)
         bubble.present(popup.notificationId, popup.desktopEntry || name, title, body,
                        appIcon(popup), true)
         current = popup
@@ -181,7 +232,7 @@ Item {
         if (!popup) return
         const key = popup.notificationId
         const activated = openApplication(popup.desktopEntry, popup.applicationName,
-            popup.hasDefaultAction ? () => popup.modelInterface.defaultActionInvoked() : null)
+            popup.hasDefaultAction && popup.modelInterface ? () => popup.modelInterface.defaultActionInvoked() : null)
         // 2. 未找到目标时保留未读。原生回调可能已移除旧预览，不收起新到的通知。
         if (!activated) openCenter()
         if (current === popup) bubble.dismiss()

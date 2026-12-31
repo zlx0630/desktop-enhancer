@@ -163,6 +163,35 @@ Material.LiquidGlass {
         }
     }
     InsetGlass {
+        id: focusButton
+        readonly property bool focusedMode: !!(center.adapter?.globals?.inhibited)
+        anchors.right: center.unread > 0 ? markAllButton.left : parent.right
+        anchors.rightMargin: center.unread > 0 ? 8 : 14
+        anchors.verticalCenter: heading.verticalCenter
+        width: focusLabel.implicitWidth + 24
+        height: 30
+        radius: 15
+        color: focusButton.focusedMode
+            ? Qt.alpha("#7b6cf6", focusHit.pressed ? 0.85 : focusHit.containsMouse ? 0.72 : 0.56)
+            : Qt.alpha(center.accent, focusHit.pressed ? 0.52 : focusHit.containsMouse ? 0.34 : 0.16)
+        Material.GlassText {
+            id: focusLabel
+            anchors.centerIn: parent
+            text: focusButton.focusedMode ? qsTr("专注中") : qsTr("免打扰")
+            font.pixelSize: 13
+            color: "white"
+        }
+        MouseArea {
+            id: focusHit
+            objectName: "focusToggle"
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: center.adapter?.toggleDoNotDisturb?.()
+        }
+    }
+    InsetGlass {
+        id: markAllButton
         anchors.right: parent.right
         anchors.rightMargin: 14
         anchors.verticalCenter: heading.verticalCenter

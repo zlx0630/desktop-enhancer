@@ -115,6 +115,7 @@ std::unique_ptr<GLTexture> sealLetters() {
     painter.scale(2, 2);
     QFont font = QGuiApplication::font();
     font.setWeight(QFont::Medium);
+    font.setStyleName(QStringLiteral("Medium"));
     const std::array labels{QStringLiteral("中"), QStringLiteral("EN"), QStringLiteral("A")};
     // 1. 按字形墨迹居中。大写状态略上提，给指示灯留出间距。
     for (int i = 0; i < 3; ++i) {
@@ -151,6 +152,7 @@ QList<Rect> shapes(EffectWindow *window, Frame &frame) {
     const bool xCandidate = window->isX11Client() && window->isComboBox() && name == QLatin1String("fcitx fcitx");
     const bool ime = window->isInputMethod() || xCandidate;
     const bool settings = name.startsWith(QLatin1String("desktop-enhancer-settings "));
+    const bool krunner = name.startsWith(QLatin1String("krunner "));
     const bool popup = plasma && (window->isAppletPopup() || window->isTooltip() || window->isPopupWindow());
     auto *internal = window->internalWindow();
     // Plasma 会将声明为 ToolTip 的切换器改为 SplashScreen。通过内部弹窗和圆角模糊属性识别。
@@ -158,7 +160,7 @@ QList<Rect> shapes(EffectWindow *window, Frame &frame) {
     // 全屏启动器与桌面由同一进程绘制，只处理跳过任务切换的普通全屏窗口。
     frame.launcher = name == QLatin1String("plasmashell org.kde.plasmashell") &&
         window->isFullScreen() && window->isNormalWindow() && window->isSkipSwitcher();
-    if (!panel && !settings && !popup && !tabbox && !ime && !frame.launcher) return {};
+    if (!panel && !settings && !popup && !tabbox && !ime && !krunner && !frame.launcher) return {};
 
     // 2. 用窗口内容区裁切无限或越界遮罩，排除阴影和装饰。
     RegionF region;
@@ -183,11 +185,12 @@ QList<Rect> shapes(EffectWindow *window, Frame &frame) {
     if (bounds.isEmpty()) return {};
     if (!panel) {
         frame.candidate = ime;
-        frame.solidSelections = settings || window->isAppletPopup();
+        frame.solidSelections = settings || window->isAppletPopup() || krunner;
         // 消息列表的圆角比系统弹窗更大。用遮罩首行的缩进区分二者，避免给透明圆角补色。
         const qreal inset = region.rects().front().left() - bounds.left();
         if (tabbox) radius = 30;
         else if (ime) radius = 14;
+        else if (krunner) radius = 16;
         else if (settings) radius = 0;
         else if (inset >= 15) radius = 24;
         else if (window->isTooltip()) radius = 14;
@@ -273,6 +276,23 @@ class Optics final : public OffscreenEffect {
     // 仅保存每个输出的主色，壁纸采样及文件访问均由 Plasma 完成。
     QHash<QString, QVector3D> accents;
     quint64 paletteGeneration = 0;
+    // 双屏顶栏焦点明暗过渡：非焦点屏柔和压暗，动画结束后零重绘开销。
+    struct FocusAnim {
+        float from = 1.0f;
+        float to = 1.0f;
+        WindowEdges::Clock::time_point started{};
+        float value(WindowEdges::Clock::time_point now) const {
+            if (from == to) return to;
+            const float elapsed = float(std::chrono::duration_cast<std::chrono::milliseconds>(now - started).count());
+            const float t = std::clamp(elapsed / 180.0f, 0.0f, 1.0f);
+            const float ease = t * t * (3.0f - 2.0f * t);
+            return from + (to - from) * ease;
+        }
+        bool animating(WindowEdges::Clock::time_point now) const {
+            return from != to && std::chrono::duration_cast<std::chrono::milliseconds>(now - started).count() < 180;
+        }
+    };
+    QHash<QString, FocusAnim> panelFocus;
     Scratch strip;
     Scratch popup;
     // 临时存放系统模糊前的提示区域。只在同一帧内复制，不读回 CPU。
@@ -338,7 +358,9 @@ public:
         connect(effects, &EffectsHandler::screenRemoved, this, [this](LogicalOutput *output) {
             trayLinks.remove(output->name());
             panelSections.remove(output->name());
+            panelFocus.remove(output->name());
         });
+        connect(effects, &EffectsHandler::windowActivated, this, [this] { syncPanelFocus(); });
         // 2. 先接收换图信号，再异步读取已有面板的颜色，兼容两种启动顺序。
         session.connect(plasmaService, palettePath, propertiesInterface, QStringLiteral("PropertiesChanged"),
                         this, SLOT(paletteChanged(QString,QVariantMap,QStringList)));
@@ -459,7 +481,14 @@ public:
         return !failed && !effects->isScreenLocked()
             && (!active || active == effects->findEffect(QStringLiteral("slide")));
     }
+    static bool isImeWindow(const EffectWindow *window) {
+        return window && !window->isDeleted() && window->isVisible()
+            && (window->isInputMethod() || (window->isX11Client() && window->isComboBox()
+                                            && window->windowClass() == QLatin1String("fcitx fcitx")));
+    }
+
     void prePaintScreen(ScreenPrePaintData &data) override {
+        syncPanelFocus();
         // 系统模糊停用时，不允许把清晰的背景直接透给控件。
         blur = effects->isEffectLoaded(QStringLiteral("blur"));
         if (!blur) announce(false);
@@ -471,7 +500,15 @@ public:
                 if (data.paint.intersects(area)) data.paint += area;
             }
             // 2. 文字取样可能在局部脏区之外，避免读取共用纹理中上一个弹窗的底色。
-            if (candidateWindow && !candidateWindow->isDeleted() &&
+            //    状态印章期间（44×44 高于原生单行框）扩展上下留白，并扫描全部可见输入法窗口覆盖首帧。
+            if (sealMode != 0) {
+                for (auto *window : effects->stackingOrder()) {
+                    if (!isImeWindow(window) || window->screen() != data.screen) continue;
+                    const Rect area = data.view->mapToDeviceCoordinatesAligned(
+                        window->frameGeometry().adjusted(0, -10, 0, 10).rounded());
+                    if (data.paint.intersects(area)) data.paint += area;
+                }
+            } else if (candidateWindow && !candidateWindow->isDeleted() &&
                 candidateWindow->screen() == data.screen && candidateWindow->isVisible()) {
                 const Rect area = data.view->mapToDeviceCoordinatesAligned(candidateWindow->frameGeometry());
                 if (data.paint.intersects(area)) data.paint += area;
@@ -619,6 +656,7 @@ public:
             glActiveTexture(GL_TEXTURE6);
             letters->bind();
         } else {
+            ink->setUniform("panelFocus", currentPanelFocus(window));
             configureInk(window, frame, accent);
         }
 
@@ -816,6 +854,53 @@ private:
         }
     }
 
+    LogicalOutput *activeFocusScreen() const {
+        if (effects->screens().size() <= 1) return nullptr;
+        if (auto *w = effects->activeWindow()) {
+            if (!w->isDeleted() && !w->isDesktop() && w->screen()) return w->screen();
+        }
+        return effects->activeScreen();
+    }
+
+    void syncPanelFocus() {
+        const auto screens = effects->screens();
+        if (screens.size() <= 1) {
+            if (!panelFocus.isEmpty()) {
+                panelFocus.clear();
+                for (auto *out : screens) repaintPanel(out->name());
+            }
+            return;
+        }
+        auto *active = activeFocusScreen();
+        const auto now = WindowEdges::Clock::now();
+        for (auto *out : screens) {
+            const QString name = out->name();
+            const float target = (!active || out == active) ? 1.0f : 0.76f;
+            auto it = panelFocus.find(name);
+            if (it == panelFocus.end()) {
+                if (target < 0.999f) {
+                    panelFocus.insert(name, {1.0f, target, now});
+                    repaintPanel(name);
+                }
+            } else if (std::abs(it->to - target) > 0.001f) {
+                const float cur = it->value(now);
+                *it = {cur, target, now};
+                repaintPanel(name);
+            }
+        }
+    }
+
+    float currentPanelFocus(EffectWindow *window, bool *animating = nullptr) const {
+        if (animating) *animating = false;
+        if (!window || !window->isDock() || !window->screen() || effects->screens().size() <= 1)
+            return 1.0f;
+        const auto it = panelFocus.constFind(window->screen()->name());
+        if (it == panelFocus.cend()) return 1.0f;
+        const auto now = WindowEdges::Clock::now();
+        if (animating) *animating = it->animating(now);
+        return it->value(now);
+    }
+
     void paintPortal(const RenderTarget &target, const RenderViewport &view, LogicalOutput *screen) {
         auto it = portals.find(screen);
         if (it == portals.end()) return;
@@ -907,6 +992,13 @@ private Q_SLOTS:
      */
     void modeHint(uint mode) {
         sealExit.stop();
+        if (!mode) {
+            // 淡出末尾保留 Rust 尾帧，避免 D-Bus 早于 Wayland 表面隐藏时闪回原框。
+            if (sealMode && sealClock.elapsed() >= 420 && sealClock.elapsed() < 900) return;
+            sealMode = 0;
+            repaintHint();
+            return;
+        }
         sealMode = mode <= 3 ? mode : 0;
         if (!sealMode) return;
         sealClock.start();
@@ -925,8 +1017,15 @@ private Q_SLOTS:
 
     // 总线与 Wayland 表面可能先后到达，只给仍可见的输入面板补帧。
     void repaintHint() {
-        if (candidateWindow && !candidateWindow->isDeleted() && candidateWindow->isVisible())
-            effects->addRepaint(candidateWindow->frameGeometry().rounded());
+        auto pad = [this](const RectF &geo) {
+            return (sealMode ? geo.adjusted(0, -10, 0, 10) : geo).rounded();
+        };
+        if (isImeWindow(candidateWindow))
+            effects->addRepaint(pad(candidateWindow->frameGeometry()));
+        for (auto *window : effects->stackingOrder()) {
+            if (window != candidateWindow && isImeWindow(window))
+                effects->addRepaint(pad(window->frameGeometry()));
+        }
     }
 
     void paletteChanged(const QString &iface, const QVariantMap &changed, const QStringList &invalid) {
@@ -1314,6 +1413,8 @@ void Optics::prepare(Frame &frame, const RenderViewport &view, EffectWindow *win
                 frame.seal = seal;
                 frame.radius = 12;
                 boxes.front() = square;
+            } else if (seal.mode && letters && view.renderRect().contains(area)) {
+                effects->addRepaint(area);
             }
         }
     }
@@ -1438,6 +1539,10 @@ bool Optics::paintLens(Frame &frame, const RenderTarget &target, const RenderVie
     shader->setUniform("capHalfPixel", panel ? 0.5f / std::max(1.0f, float(view.scale())) : 0.0f);
     shader->setUniform("cornerRadius", frame.radius);
     shader->setUniform("sealRadius", frame.seal.radius);
+    shader->setUniform("sealScale", frame.seal.mode ? frame.seal.scale : 1.0f);
+    bool focusAnim = false;
+    shader->setUniform("panelFocus", currentPanelFocus(frame.window, &focusAnim));
+    if (focusAnim) effects->addRepaint(frame.window->frameGeometry().rounded());
     const auto uniform = [](const Rect &r) { return QVector4D(r.x(), r.y(), r.width(), r.height()); };
     Rect lastDirty;
     vbo->bindArrays();

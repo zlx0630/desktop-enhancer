@@ -10,6 +10,8 @@ uniform float cornerRadius;
 uniform float capHalfPixel;
 // 输入状态印章的右上圆角。普通玻璃为零，只需要叠加边缘折射。
 uniform float sealRadius;
+uniform float sealScale;
+uniform float panelFocus;
 uniform float opacity;
 uniform float white;
 in vec2 pixel;
@@ -19,6 +21,7 @@ void main() {
     // 1. 圆角的有符号距离决定弧面方向和厚度，胶囊间隙完全透出原画。
     vec2 halfBox = box.zw * 0.5;
     vec2 p = pixel - box.xy - halfBox;
+    if (sealRadius > 0.0) p /= max(0.5, sealScale);
     float radius = min(min(halfBox.x, halfBox.y), cornerRadius);
     if (sealRadius > 0.0 && p.x > 0.0 && p.y < 0.0) radius = sealRadius;
     vec2 q = abs(p) - halfBox + radius;
@@ -52,8 +55,9 @@ void main() {
         vec2 uv = (ambient.xy + unit * ambient.zw) * texel;
         light = texture(backdrop, vec2(uv.x, 1.0 - uv.y)).rgb;
     } else {
-        // 棱镜微色散：在 1/2 分辨率模糊底图上拉出肉眼可见的暖/冷弧边折射。
-        float spread = 2.8 * edge * edge;
+        // 棱镜微色散与曲面菲涅尔亮边仅在内收区域生效，最外圈抗锯齿带保持纯平滑底图，避免 1× 低分屏圆弧出现白点毛边。
+        float innerMask = smoothstep(0.35, 1.35, distanceToRim);
+        float spread = 2.4 * edge * edge * innerMask;
         vec2 sR = clamp(source - normal * spread, lo + inset, hi - inset);
         vec2 sG = clamp(source, lo + inset, hi - inset);
         vec2 sB = clamp(source + normal * spread, lo + inset, hi - inset);
@@ -65,19 +69,20 @@ void main() {
             texture(backdrop, vec2(uvG.x, 1.0 - uvG.y)).g,
             texture(backdrop, vec2(uvB.x, 1.0 - uvB.y)).b
         );
-        // 曲面菲涅尔亮边 + 顶栏下沿环境溢光（按 HDR 参考白归一化）。
-        float rimLine = (1.0 - smoothstep(0.0, 1.85, distanceToRim)) * smoothstep(-0.3, 0.85, distanceToRim);
+        // 柔和内收菲涅尔高光带（峰值约 1.5px 内侧、羽化宽 >2px）+ 顶栏下沿环境溢光（按参考白归一化）。
+        float rimLine = smoothstep(0.45, 1.65, distanceToRim) * (1.0 - smoothstep(1.35, 3.6, distanceToRim));
         float topCatch = clamp(-normal.y * 0.65 + abs(normal.x) * 0.28 + 0.32, 0.14, 1.0);
         float bottomCatch = clamp(normal.y * 0.60 + 0.12, 0.0, 0.72);
-        light += vec3(white) * (0.30 * rimLine * topCatch + 0.11 * edge * edge * topCatch);
+        float focusGlow = clamp(panelFocus * panelFocus, 0.35, 1.0);
+        light += vec3(white) * (0.18 * rimLine * topCatch + 0.08 * edge * edge * topCatch * innerMask) * focusGlow;
         if (capHalfPixel > 0.0 && p.y > 0.0) {
             vec2 sSpill = clamp(vec2(pixel.x, box.y + box.w - 1.0), lo + inset, hi - inset);
             vec2 uvSpill = (ambient.xy + ((sSpill - valid.xy) / valid.zw) * ambient.zw) * texel;
             vec3 spill = texture(backdrop, vec2(uvSpill.x, 1.0 - uvSpill.y)).rgb;
-            light += (spill * 0.20 + vec3(white) * 0.10) * rimLine * bottomCatch;
+            light += (spill * 0.16 + vec3(white) * 0.06) * rimLine * bottomCatch * focusGlow;
         }
-        float a = max(0.68 * edge, 0.82 * rimLine) * opacity * smoothstep(0.0, 1.15, distanceToRim);
-        if (blend > 0.0) a = mix(a, opacity * smoothstep(-capHalfPixel, capHalfPixel, distanceToRim), blend);
+        float a = max(0.64 * edge, 0.72 * rimLine) * opacity * smoothstep(0.0, 1.25, distanceToRim);
+        if (blend > 0.0) a = mix(a, opacity * smoothstep(-capHalfPixel, capHalfPixel + 0.35, distanceToRim), blend);
         fragColor = vec4(light * a, a);
         return;
     }

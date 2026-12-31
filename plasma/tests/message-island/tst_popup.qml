@@ -10,12 +10,17 @@ Item {
     UI.MessagePopup {
         id: popup
         adapter: QtObject {
+            property int dndToggles: 0
+            function toggleDoNotDisturb() { ++dndToggles }
             readonly property var panel: ({clockItem: clock})
-            readonly property var globals: ({notificationSettings: {
-                historyBlacklistedApplications: [],
-                historyBlacklistedServices: [],
-                lowPriorityHistory: false
-            }})
+            readonly property var globals: ({
+                inhibited: false,
+                notificationSettings: {
+                    historyBlacklistedApplications: [],
+                    historyBlacklistedServices: [],
+                    lowPriorityHistory: false
+                }
+            })
         }
     }
     TestCase {
@@ -76,6 +81,19 @@ Item {
             const center = findChild(popup.item.mainItem, "messages").parent
             compare(center.contrastInk("#d8f2e8"), Qt.color("#060606"))
             compare(center.contrastInk("#1c324f"), Qt.color("white"))
+            popup.toggle()
+            tryCompare(popup, "item", null)
+        }
+        function test_focusToggle() {
+            popup.toggle()
+            tryCompare(popup, "opened", true)
+            const toggle = findChild(popup.item.mainItem, "focusToggle")
+            verify(!!toggle)
+            compare(toggle.parent.blurWindow, false)
+            compare(toggle.parent.outlined, false)
+            const before = popup.adapter.dndToggles
+            toggle.clicked(null)
+            compare(popup.adapter.dndToggles, before + 1)
             popup.toggle()
             tryCompare(popup, "item", null)
         }

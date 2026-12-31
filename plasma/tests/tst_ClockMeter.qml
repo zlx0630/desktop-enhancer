@@ -103,15 +103,42 @@ Rectangle {
             verify(popup.visible)
             popup.showingProgress = true
             popup.osdValue = 38
-            for (const icon of ["microphone-sensitivity-medium", "input-keyboard-brightness"]) {
-                popup.icon = icon
-                meter.present(popup)
-                verify(popup.visible)
-            }
+            popup.icon = "input-touchpad-off"
+            meter.present(popup)
+            verify(popup.visible)
             popup.icon = "audio-volume-high"
             popup.osdAdditionalText = "播放器"
             meter.present(popup)
             verify(popup.visible)
+        }
+
+        function test_micAndKeyboardOsd() {
+            tryCompare(meter, "available", true)
+            popup.osdAdditionalText = ""
+            popup.visible = true
+            popup.showingProgress = false
+            popup.icon = "microphone-sensitivity-muted"
+            popup.osdValue = "已静音"
+            meter.present(popup)
+            compare(popup.visible, false)
+            tryCompare(meter, "visible", true)
+            compare(meter.percent, 0)
+
+            popup.visible = true
+            popup.showingProgress = true
+            popup.osdMaxValue = 100
+            popup.osdValue = 65
+            popup.icon = "microphone-sensitivity-medium"
+            meter.present(popup)
+            compare(popup.visible, false)
+            compare(meter.percent, 65)
+
+            popup.visible = true
+            popup.icon = "input-keyboard-brightness"
+            popup.osdValue = 40
+            meter.present(popup)
+            compare(popup.visible, false)
+            compare(meter.percent, 40)
         }
 
         function test_powerWave() {
