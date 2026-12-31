@@ -30,19 +30,6 @@ float segment(vec2 p, vec2 v) {
 }
 
 /**
- * @param p 提示内的逻辑坐标
- * @return 右上角迷你液态四角星芒的覆盖率，随中英文切换舒展或收敛
- */
-float signature(vec2 p) {
-    float r = clamp(2.35 + (sealShape.y - 2.45) * 0.72, 2.35, 4.05);
-    vec2 q = abs(p - vec2(34.6, 8.8));
-    float sd = (q.x <= r && q.y <= r)
-        ? r - length(q - vec2(r))
-        : length(vec2(max(q.x, q.y) - r, min(q.x, q.y)));
-    return 1.0 - smoothstep(-0.45, 0.55, sd);
-}
-
-/**
  * @param p 以提示中心为原点的逻辑坐标
  * @param rim 离内侧高光线的距离
  * @param mark 随明暗调整后的壁纸色
@@ -116,12 +103,10 @@ void main() {
     base = illuminate(p, abs(depth - 0.85), mark, tone, base);
 
     // 3. 字形取自当前桌面字体的独立覆盖率，抗锯齿边缘与玻璃一起预乘。
-    float signInk = 0.86 * signature(sp);
     vec2 glyph = vec2((sealShape.x - 1.0 + sp.x / 44.0) / 3.0, sp.y / 44.0);
     float stroke = textureLod(letters, glyph, 0.0).a;
     float alpha = light ? 0.69 : 0.77;
-    vec4 color = mix(vec4(base * alpha, alpha), vec4(mark, 1.0), signInk);
-    color = mix(color, vec4(ink, 1.0), stroke);
+    vec4 color = mix(vec4(base * alpha, alpha), vec4(ink, 1.0), stroke);
     color *= smoothstep(-0.50, 0.50, depth) * sealShape.w;
     vec4 nits = sourceEncodingToNitsInDestinationColorspace(color);
     fragColor = nitsToDestinationEncoding(adjustSaturation(nits) * modulation);

@@ -149,47 +149,27 @@ float candidateCenter(float y) {
 }
 
 /**
- * 四角内凹星芒精确有符号距离（内部为负，外部为正），与顶栏和切换印章同形。
- */
-float sdSparkle(vec2 p, float r) {
-    vec2 q = abs(p);
-    return (q.x <= r && q.y <= r)
-        ? r - length(q - vec2(r))
-        : length(vec2(max(q.x, q.y) - r, min(q.x, q.y)));
-}
-
-/**
- * 绘制液态四角星芒与快打迷你星芒，支持横向打字压扁与纵向切行拉伸。
+ * 绘制选中行左侧的液态微光竖胶囊指示条，支持打字弹性呼吸与切行纵向拉伸。
  */
 vec4 drawBead(vec4 outCol, vec2 pixel, float cy, float squash, float vel, float miniLife) {
-    float cx = 12.5;
-    vec3 glowCol = mix(accent, vec3(1.0), 0.55);
-    if (miniLife > 0.01) {
-        float arc = sin(3.14159265 * miniLife);
-        float miniR = 2.6 * clamp(arc * 1.15, 0.0, 1.15);
-        vec2 miniC = vec2(cx - 2.6 - 1.5 * arc, cy - 6.0 * arc);
-        float dm = sdSparkle(pixel - miniC, miniR);
-        float miniVis = clamp(arc * 1.35, 0.0, 1.0);
-        float miniHaloA = exp(-max(dm, 0.0) * 1.15) * 0.30 * miniVis;
-        outCol = vec4(glowCol * miniHaloA, miniHaloA) + outCol * (1.0 - miniHaloA);
-        float miniA = (1.0 - smoothstep(-0.4, 0.55, dm)) * miniVis * 0.90;
-        outCol = vec4(vec3(miniA), miniA) + outCol * (1.0 - miniA);
-    }
+    float cx = 11.5;
+    float sx = clamp(1.0 + squash * 0.12 - abs(vel) * 0.28, 0.78, 1.20);
+    float sy = clamp(1.0 - squash * 0.06 + abs(vel) * 0.65, 0.88, 1.45);
+    vec2 q = pixel - vec2(cx, cy);
+    float halfH = 5.2 * sy;
+    float rPill = 1.55 * sx;
+    float sd = length(vec2(q.x, max(abs(q.y) - halfH, 0.0))) - rPill;
 
-    float sx = clamp((1.0 + squash * 0.14) / (1.0 + abs(vel) * 0.65), 0.72, 1.24);
-    float sy = clamp(1.0 / sx, 0.80, 1.48);
-    vec2 q = (pixel - vec2(cx, cy)) / vec2(sx, sy);
-    float rStar = 5.1;
-    float sd = sdSparkle(q, rStar);
-
-    float haloA = exp(-max(sd, 0.0) * 0.85) * 0.40;
+    float pulse = miniLife > 0.01 ? sin(3.14159265 * miniLife) : 0.0;
+    vec3 glowCol = mix(accent, vec3(1.0), 0.58);
+    float haloA = exp(-max(sd, 0.0) * 0.72) * (0.40 + 0.22 * pulse);
     vec4 haloSrc = vec4(glowCol * haloA, haloA);
     outCol = haloSrc + outCol * (1.0 - haloSrc.a);
 
-    float starA = 1.0 - smoothstep(-0.45, 0.55, sd);
-    vec3 starCol = mix(vec3(1.0), mix(accent, vec3(1.0), 0.72), smoothstep(0.0, rStar, length(q)));
-    vec4 starSrc = vec4(starCol * starA, starA);
-    outCol = starSrc + outCol * (1.0 - starSrc.a);
+    float pillA = 1.0 - smoothstep(-0.40, 0.50, sd);
+    vec3 pillCol = mix(vec3(1.0), mix(accent, vec3(1.0), 0.80), smoothstep(0.0, halfH + rPill, abs(q.y)));
+    vec4 pillSrc = vec4(pillCol * pillA, pillA);
+    outCol = pillSrc + outCol * (1.0 - pillSrc.a);
     return outCol;
 }
 
