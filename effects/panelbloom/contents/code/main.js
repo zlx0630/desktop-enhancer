@@ -52,14 +52,14 @@ function play(w, state, from) {
     const dx = state.anchor.x - frame.x - frame.width / 2;
     const dy = state.anchor.y - frame.y - frame.height / 2;
     const to = state.closing ? 0 : 1;
-    state.duration = Math.max(1, Math.round(animationTime(state.closing ? 115 : 180) * Math.abs(to - from)));
+    state.duration = Math.max(1, Math.round(animationTime(state.closing ? 100 : 180) * Math.abs(to - from)));
     state.started = Date.now();
 
     // 2. 仅在变形时保留弹窗的背景模糊，关闭时由合成器暂存最后一帧。
     w.setData(Effect.WindowForceBlurRole, true);
     state.ids = animate({
         window: w, duration: state.duration, keepAlive: state.closing,
-        curve: state.closing ? QEasingCurve.InOutCubic : QEasingCurve.OutQuint,
+        curve: state.closing ? QEasingCurve.OutCubic : QEasingCurve.OutQuint,
         animations: [
             {type: Effect.Scale, from: 1 - shrink * (1 - from), to: 1 - shrink * (1 - to)},
             {type: Effect.Translation,

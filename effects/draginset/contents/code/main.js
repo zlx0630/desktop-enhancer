@@ -45,8 +45,8 @@ function beginInset(w) {
     // 2. 只变换合成画面。记录指针相对窗口的初始偏移，以便辨认原生吸附产生的短距离跳变。
     const point = effects.cursorPos;
     const scale = set({window: w, type: Effect.Scale, from: 1, to: 1 - Math.min(0.018, 12 / side),
-        duration: animationTime(115), curve: QEasingCurve.OutCubic, keepAlive: false});
-    motions.set(w, {scale, tilt: null, angle: 0, snap: null, remaining: 0, sampleInterval: Math.min(40, animationTime(45)),
+        duration: animationTime(115), curve: QEasingCurve.OutQuint, keepAlive: false});
+    motions.set(w, {scale, tilt: null, angle: 0, snap: null, remaining: 0, sampleInterval: Math.min(24, animationTime(26)),
         sampleX: point.x, sampled: Date.now(), x: frame.x, y: frame.y,
         grabX: point.x - frame.x, grabY: point.y - frame.y, width: frame.width, height: frame.height});
 }
@@ -111,11 +111,11 @@ function step(w, frame) {
     // 3. 每次改向都会重置合成器时间线。同向移动至少留出约两帧插值，反向和吸附优先响应。
     const elapsed = now - state.sampled;
     const travel = point.x - state.sampleX;
-    const interval = travel * state.angle > 0 ? state.sampleInterval : 14;
+    const interval = travel * state.angle > 0 ? state.sampleInterval : 10;
     if (elapsed >= 0 && elapsed < interval && !dx && !dy) return;
     state.sampled = now;
     state.sampleX = point.x;
-    const speed = travel / Math.max(14, Math.min(elapsed, 65));
+    const speed = travel / Math.max(10, Math.min(elapsed, 65));
     const limit = Math.max(0.65, Math.min(1.30, 960 / Math.max(frame.width, frame.height)));
     const angle = dx || dy || Math.abs(speed) < 0.09 ? 0 : limit * Math.max(-1, Math.min(1, speed / 1.15));
     if (angle || state.angle) lean(w, state, angle);

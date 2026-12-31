@@ -110,7 +110,7 @@ function slide(win, old, frame, duration) {
     // 3. 将提亮放在最后，只在首次换屏时播放。正弦曲线在行程中点达到峰值，起止亮度均为原值。
     stop(win);
     animations.push({type: Effect.Brightness, curve: QEasingCurve.SineCurve, from: 1, to: 1.065});
-    const ids = animate({window: win, duration, curve: QEasingCurve.InOutSine, keepAlive: false, animations});
+    const ids = animate({window: win, duration, curve: QEasingCurve.OutQuint, keepAlive: false, animations});
     running.set(win, {ids, remaining: ids.length, drag: false, until: Date.now() + duration});
 }
 
@@ -166,9 +166,9 @@ function moved(win, old) {
     const area = output.geometry;
     if (distance < Math.min(area.width, area.height) * 0.3) return stop(win);
 
-    // 5. 每移动 30 个逻辑像素增加 1 毫秒。连按时缩短行程，保留首次提亮所需的剩余时间。
-    const duration = state && !state.drag ? Math.max(state.until - Date.now(), animationTime(165))
-        : animationTime(Math.min(245, 175 + Math.round(distance / 30)));
+    // 5. 每移动 32 个逻辑像素增加 1 毫秒。连按时缩短行程，保留首次提亮所需的剩余时间。
+    const duration = state && !state.drag ? Math.max(state.until - Date.now(), animationTime(155))
+        : animationTime(Math.min(215, 160 + Math.round(distance / 32)));
     slide(win, old, frame, duration);
 }
 

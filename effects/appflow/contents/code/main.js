@@ -81,7 +81,7 @@ function play(w, state, anchor) {
     const animations = [
         {type: Effect.Scale, from: opening ? (anchor?.scale ?? 0.95) : 1, to: opening ? 1 : 0.945},
         {type: Effect.Opacity, from: opening ? 0 : 1, to: opening ? 1 : 0,
-            curve: opening ? QEasingCurve.OutQuart : QEasingCurve.InOutQuad}
+            curve: opening ? QEasingCurve.OutQuart : QEasingCurve.OutCubic}
     ];
     if (anchor) animations.push({type: Effect.Translation, from: anchor.offset, to: {value1: 0, value2: 0}});
 
@@ -91,8 +91,8 @@ function play(w, state, anchor) {
     w.setData(Effect.WindowForceBlurRole, true);
     state.ids = animate({
         window: w, animations, keepAlive: !opening,
-        duration: animationTime(anchor ? 175 : (opening ? 135 : 125)),
-        curve: opening ? QEasingCurve.OutQuint : QEasingCurve.InOutQuad
+        duration: animationTime(anchor ? 175 : (opening ? 135 : 110)),
+        curve: opening ? QEasingCurve.OutQuint : QEasingCurve.OutCubic
     });
 }
 
