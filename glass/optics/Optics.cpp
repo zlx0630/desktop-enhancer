@@ -320,6 +320,7 @@ class Optics final : public OffscreenEffect {
         float side = 0;
         QVector3D tint;
         WindowEdges::Clock::time_point started;
+        float durationMs = 420.0f;
     };
     QHash<EffectWindow *, LogicalOutput *> windowOutputs;
     QHash<LogicalOutput *, PortalSide> portals;
@@ -361,6 +362,34 @@ public:
             panelFocus.remove(output->name());
         });
         connect(effects, &EffectsHandler::windowActivated, this, [this] { syncPanelFocus(); });
+        connect(effects, &EffectsHandler::desktopChanged, this,
+                [this](VirtualDesktop *oldDesktop, VirtualDesktop *newDesktop, EffectWindow *, LogicalOutput *output) {
+            if (!oldDesktop || !newDesktop || oldDesktop == newDesktop || effects->isScreenLocked()) return;
+            const auto list = effects->desktops();
+            if (list.size() < 2) return;
+            const int oldIdx = list.indexOf(oldDesktop);
+            const int newIdx = list.indexOf(newDesktop);
+            if (oldIdx < 0 || newIdx < 0) return;
+            const bool atStart = (newIdx == 0 && oldIdx > 0);
+            const bool atEnd = (newIdx == list.size() - 1 && oldIdx < newIdx);
+            if (!atStart && !atEnd) return;
+            LogicalOutput *target = output ? output : effects->activeScreen();
+            if (!target) return;
+            const Rect geo = target->geometry();
+            const int thick = 20;
+            const int span = std::clamp(int(geo.height() * 0.52), 180, geo.height());
+            const int y = geo.y() + (geo.height() - span) / 2;
+            const Rect rect(atStart ? geo.left() : geo.right() - thick, y, thick, span);
+            const QVector3D tint = accents.value(target->name(), QVector3D(0.49f, 0.78f, 1.0f));
+            portals.insert(target, {rect, atStart ? -1.0f : 1.0f, tint, WindowEdges::Clock::now(), 320.0f});
+            effects->addRepaint(rect);
+        });
+        QDBusConnection::systemBus().connect(
+            QStringLiteral("org.freedesktop.UPower"),
+            QStringLiteral("/org/freedesktop/UPower"),
+            propertiesInterface,
+            QStringLiteral("PropertiesChanged"),
+            this, SLOT(upowerChanged(QString,QVariantMap,QStringList)));
         // 2. 先接收换图信号，再异步读取已有面板的颜色，兼容两种启动顺序。
         session.connect(plasmaService, palettePath, propertiesInterface, QStringLiteral("PropertiesChanged"),
                         this, SLOT(paletteChanged(QString,QVariantMap,QStringList)));
@@ -906,7 +935,7 @@ private:
         if (it == portals.end()) return;
         const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
             WindowEdges::Clock::now() - it->started).count();
-        constexpr float duration = 420.0f;
+        const float duration = it->durationMs;
         if (elapsed >= duration) {
             const Rect stale = it->rect;
             portals.erase(it);
@@ -1032,6 +1061,23 @@ private Q_SLOTS:
         if (iface != paletteInterface) return;
         if (changed.contains("Colors")) setPalette(changed.value("Colors").toString());
         else if (invalid.contains("Colors")) readPalette();
+    }
+
+    void upowerChanged(const QString &iface, const QVariantMap &changed, const QStringList &) {
+        if (iface != QLatin1String("org.freedesktop.UPower")
+            || !changed.contains(QStringLiteral("OnBattery"))
+            || effects->isScreenLocked()) return;
+        const bool onBattery = changed.value(QStringLiteral("OnBattery")).toBool();
+        const QVector3D tint = onBattery ? QVector3D(0.98f, 0.70f, 0.38f) : QVector3D(0.42f, 0.92f, 0.70f);
+        const auto now = WindowEdges::Clock::now();
+        for (auto *screen : effects->screens()) {
+            const Rect geo = screen->geometry();
+            const int thick = 22;
+            const int span = std::clamp(int(geo.width() * 0.56), 240, geo.width());
+            const Rect rect(geo.x() + (geo.width() - span) / 2, geo.bottom() - thick, span, thick);
+            portals.insert(screen, {rect, 2.0f, tint, now, 520.0f});
+            effects->addRepaint(rect);
+        }
     }
 
     // 图标列更新时只重绘所属顶栏，静态桌面不请求下一帧。

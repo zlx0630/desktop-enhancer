@@ -40,9 +40,15 @@ QtObject {
             }
             property Connections events: Connections {
                 target: monitor.win
-                function onTileChanged() { root.schedule(monitor.win) }
+                function onTileChanged() {
+                    root.tiles.hideRatio()
+                    root.schedule(monitor.win)
+                }
                 function onMinimizedChanged() { root.schedule(monitor.win) }
-                function onInteractiveMoveResizeFinished() { root.schedule(monitor.win) }
+                function onInteractiveMoveResizeFinished() {
+                    root.tiles.hideRatio()
+                    root.schedule(monitor.win)
+                }
                 function onDesktopsChanged() {
                     root.cross.desktopsChanged(monitor.win)
                     // 仅在项目身份已识别后结束恢复，避免占位标题期的桌面变动取消记忆恢复。
@@ -57,12 +63,17 @@ QtObject {
                     root.schedule(monitor.win)
                 }
                 function onFrameGeometryChanged() {
-                    if (monitor.win.tile) root.tiles.schedule()
-                    else root.queueFit(monitor.win)
+                    if (monitor.win.tile) {
+                        if (monitor.win.resize) root.tiles.updateRatio(monitor.win)
+                        root.tiles.schedule()
+                    } else {
+                        root.queueFit(monitor.win)
+                    }
                 }
                 function onClosed() {
                     root.pending.delete(monitor.win)
                     root.cross.closed(monitor.win)
+                    root.tiles.hideRatio()
                     root.tiles.schedule()
                     monitor.destroy()
                 }

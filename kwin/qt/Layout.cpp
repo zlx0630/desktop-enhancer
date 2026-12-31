@@ -1,6 +1,15 @@
+#include <QColor>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
+#include <QDBusVariant>
+#include <QHash>
+#include <QJsonDocument>
 #include <QQmlExtensionPlugin>
 #include <QRectF>
 #include <QVariant>
+#include <QVariantMap>
 #include <qqml.h>
 #include <vector>
 #include "desktop-kwin/src/lib.rs.h"
@@ -15,11 +24,30 @@ class LayoutRules : public QObject {
     Q_PROPERTY(bool followPointer READ followPointer CONSTANT)
     Q_PROPERTY(bool raiseOnMove READ raiseOnMove CONSTANT)
     Q_PROPERTY(bool fitMargins READ fitMargins CONSTANT)
+    Q_PROPERTY(int paletteVersion READ paletteVersion NOTIFY paletteChanged)
 public:
+    LayoutRules() {
+        auto session = QDBusConnection::sessionBus();
+        if (!session.isConnected()) return;
+        session.connect(
+            QStringLiteral("org.kde.plasmashell"),
+            QStringLiteral("/DesktopEnhancer/Wallpaper"),
+            QStringLiteral("org.freedesktop.DBus.Properties"),
+            QStringLiteral("PropertiesChanged"),
+            this, SLOT(onWallpaperProperties(QString,QVariantMap,QStringList)));
+        readPalette();
+    }
+
     bool tiling() const { return options.tiling; }
     bool followPointer() const { return options.follow_pointer; }
     bool raiseOnMove() const { return options.raise_on_move; }
     bool fitMargins() const { return options.fit_margins; }
+    int paletteVersion() const { return version; }
+
+    Q_INVOKABLE QColor accent(const QString &screen) const {
+        const auto color = accents.value(screen);
+        return color.isValid() ? color : QColor(QStringLiteral("#78b4ff"));
+    }
 
     Q_INVOKABLE double padding(double current) const {
         return rules::padding(options, current);
@@ -65,13 +93,56 @@ public:
         return rules::hit({seams.data(), seams.size()}, p.x(), p.y());
     }
 
+Q_SIGNALS:
+    void paletteChanged();
+
+private Q_SLOTS:
+    void onWallpaperProperties(const QString &iface, const QVariantMap &changed, const QStringList &invalid) {
+        if (iface != QLatin1String("org.desktopenhancer.Desktop.Wallpaper")) return;
+        if (changed.contains(QStringLiteral("Colors"))) setPalette(changed.value(QStringLiteral("Colors")).toString());
+        else if (invalid.contains(QStringLiteral("Colors"))) readPalette();
+    }
+
 private:
     static rules::Rect rect(QRectF area) {
         return {area.x(), area.y(), area.width(), area.height()};
     }
 
+    void readPalette() {
+        auto session = QDBusConnection::sessionBus();
+        if (!session.isConnected()) return;
+        auto request = QDBusMessage::createMethodCall(
+            QStringLiteral("org.kde.plasmashell"),
+            QStringLiteral("/DesktopEnhancer/Wallpaper"),
+            QStringLiteral("org.freedesktop.DBus.Properties"),
+            QStringLiteral("Get"));
+        request.setAutoStartService(false);
+        request << QStringLiteral("org.desktopenhancer.Desktop.Wallpaper") << QStringLiteral("Colors");
+        auto *job = new QDBusPendingCallWatcher(session.asyncCall(request), this);
+        connect(job, &QDBusPendingCallWatcher::finished, this, [this, job] {
+            QDBusPendingReply<QDBusVariant> reply = *job;
+            job->deleteLater();
+            if (reply.isValid()) setPalette(reply.value().variant().toString());
+        });
+    }
+
+    void setPalette(const QString &json) {
+        const auto map = QJsonDocument::fromJson(json.toUtf8()).toVariant().toMap();
+        QHash<QString, QColor> next;
+        for (auto it = map.cbegin(); it != map.cend(); ++it) {
+            const QColor c = QColor::fromString(it.value().toString());
+            if (c.isValid()) next.insert(it.key(), c);
+        }
+        if (next == accents) return;
+        accents.swap(next);
+        ++version;
+        emit paletteChanged();
+    }
+
     const rules::Options options = rules::options();
     rust::Vec<rules::Seam> seams;
+    QHash<QString, QColor> accents;
+    int version = 0;
 };
 
 class DesktopKWinPlugin : public QQmlExtensionPlugin {

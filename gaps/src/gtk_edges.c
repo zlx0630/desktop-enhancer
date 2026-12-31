@@ -14,10 +14,12 @@ typedef struct {
     int px[GTK_LAYER_SHELL_EDGE_ENTRY_NUMBER];
 } EdgePlan;
 
-typedef EdgePlan (*PlanEdges)(const char *model, int gap);
+typedef EdgePlan (*PlanEdges)(const char *model, int width, int height, int gap);
+typedef int (*LoadGap)(void);
 typedef unsigned (*RetryDelay)(unsigned previous, bool failed);
 
 static PlanEdges plan_edges;
+static LoadGap load_gap;
 static RetryDelay retry_delay;
 /**
  * 进程启动时读取的统一边距，单位为逻辑像素。
@@ -124,8 +126,10 @@ static gboolean check_edges(gpointer data)
     GHashTable *screens = g_hash_table_new_full(g_direct_hash, g_direct_equal, g_object_unref, g_free);
     for (int i = 0; i < gdk_display_get_n_monitors(display); i++) {
         GdkMonitor *monitor = gdk_display_get_monitor(display, i);
+        GdkRectangle geo = {0, 0, 0, 0};
+        gdk_monitor_get_geometry(monitor, &geo);
         EdgePlan *edges = g_new(EdgePlan, 1);
-        *edges = plan_edges(gdk_monitor_get_model(monitor), window_gap);
+        *edges = plan_edges(gdk_monitor_get_model(monitor), geo.width, geo.height, window_gap);
         g_hash_table_insert(screens, g_object_ref(monitor), edges);
     }
 
@@ -181,9 +185,26 @@ static void monitor_added(GdkDisplay *display, GdkMonitor *monitor, gpointer dat
 {
     (void)display;
     (void)data;
-    // 外屏型号可能在热插拔事件之后才就绪。
+    // 外屏型号和几何信息可能在热插拔事件之后才就绪。
     g_signal_connect_swapped(monitor, "notify::model", G_CALLBACK(schedule_check), NULL);
+    g_signal_connect_swapped(monitor, "notify::geometry", G_CALLBACK(schedule_check), NULL);
     schedule_check();
+}
+
+static void config_changed(GFileMonitor *monitor, GFile *file, GFile *other,
+                           GFileMonitorEvent event, gpointer data)
+{
+    (void)monitor; (void)file; (void)other; (void)data;
+    if (event != G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT
+            && event != G_FILE_MONITOR_EVENT_CREATED
+            && event != G_FILE_MONITOR_EVENT_MOVED_IN
+            && event != G_FILE_MONITOR_EVENT_CHANGED) return;
+    if (!load_gap) return;
+    int next = load_gap();
+    if (next != window_gap) {
+        window_gap = next;
+        schedule_check();
+    }
 }
 
 /**
@@ -212,11 +233,12 @@ static void sleep_changed(GDBusConnection *connection, const char *sender, const
  * @param retry 计算下一次失败重试间隔的 Rust 回调
  * @return 当前会话不支持 LayerShell 时返回失败，交由用户服务管理
  */
-int run_gtk_edges(int gap, PlanEdges plan, RetryDelay retry)
+int run_gtk_edges(int gap, const char *config_path, PlanEdges plan, LoadGap reload, RetryDelay retry)
 {
     // 1. 设置进程标识，供 KWin 脚本识别透明留白窗口。
     window_gap = gap;
     plan_edges = plan;
+    load_gap = reload;
     retry_delay = retry;
     g_set_prgname("plasma-window-gaps");
     gdk_set_allowed_backends("wayland");
@@ -237,6 +259,16 @@ int run_gtk_edges(int gap, PlanEdges plan, RetryDelay retry)
         g_dbus_connection_signal_subscribe(bus, "org.freedesktop.login1", "org.freedesktop.login1.Manager",
             "PrepareForSleep", "/org/freedesktop/login1", NULL, G_DBUS_SIGNAL_FLAGS_NONE, sleep_changed, NULL, NULL);
     }
+
+    // 4. 监听统一配置文件以支持边距热更新；监控句柄存活至进程退出。
+    GFileMonitor *cfg_monitor = NULL;
+    if (config_path && *config_path) {
+        GFile *cfg = g_file_new_for_path(config_path);
+        cfg_monitor = g_file_monitor_file(cfg, G_FILE_MONITOR_NONE, NULL, NULL);
+        g_object_unref(cfg);
+        if (cfg_monitor) g_signal_connect(cfg_monitor, "changed", G_CALLBACK(config_changed), NULL);
+    }
     gtk_main();
+    if (cfg_monitor) g_object_unref(cfg_monitor);
     return 0;
 }
