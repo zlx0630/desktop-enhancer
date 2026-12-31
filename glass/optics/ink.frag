@@ -492,8 +492,13 @@ vec4 adapt(vec4 ink, vec2 pixel) {
     }
 
     // 5. 在当前输出的亮度范围内判断局部明暗，保留启动器图标及其抗锯齿边缘。
+    // 高饱和彩色背景（如网页亮蓝栏）下白字辨识度远高于黑字，按背景彩度适度抬高反色门槛。
+    float bgMax = max(under.r, max(under.g, under.b));
+    float bgMin = min(under.r, min(under.g, under.b));
+    float bgChroma = clamp((bgMax - bgMin) / max(referenceWhite, 0.001), 0.0, 1.0);
     float luma = dot(under * under, vec3(0.2126, 0.7152, 0.0722));
-    if (luma > lumaThreshold) {
+    float effectiveThreshold = lumaThreshold + (0.14 * bgChroma) * referenceWhite * referenceWhite;
+    if (luma > effectiveThreshold) {
         if (launcher && label.z == 0.0 && (textureOffset(sampler, texcoord0, ivec2(1, 0)).a >= 0.97 ||
                          textureOffset(sampler, texcoord0, ivec2(-1, 0)).a >= 0.97 ||
                          textureOffset(sampler, texcoord0, ivec2(0, 1)).a >= 0.97 ||
