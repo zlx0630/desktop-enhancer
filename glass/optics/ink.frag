@@ -297,6 +297,17 @@ vec4 panelStroke(vec2 pixel, vec4 ink) {
     return vec4(-1.0);
 }
 
+/**
+ * 按背景彩度动态调整亮暗门槛：中性白/灰沿用原阈值，高饱和彩底（如亮蓝）保留清晰白字。
+ */
+bool isBrightBackdrop(vec3 color) {
+    float bgMax = max(color.r, max(color.g, color.b));
+    float bgMin = min(color.r, min(color.g, color.b));
+    float bgChroma = clamp((bgMax - bgMin) / max(referenceWhite, 0.001), 0.0, 1.0);
+    float luma = dot(color * color, vec3(0.2126, 0.7152, 0.0722));
+    return luma > lumaThreshold + (0.14 * bgChroma) * referenceWhite * referenceWhite;
+}
+
 vec4 adapt(vec4 ink, vec2 pixel) {
     // 1. 只处理玻璃内部的字形和单色符号，窗口缩略图保持原始画面。
     // 普通字形最淡的边缘也要同步换色。候选窗单独沿用主题的透明度阈值。
@@ -378,34 +389,44 @@ vec4 adapt(vec4 ink, vec2 pixel) {
             vec2 center = (label.xy + label.zw) * 0.5 * sampleScale;
             center.y = 1.0 - center.y;
             float labelH = label.w - label.y;
-            bool multiLine = labelH > 24.0;
+            bool multiLine = labelH > 28.0;
             vec2 span = vec2((label.z - label.x) * sampleScale.x / 3.0, 0.0);
             vec3 uL = textureLod(backdrop, center - span, 0.0).rgb;
             vec3 uC = textureLod(backdrop, center, 0.0).rgb;
             vec3 uR = textureLod(backdrop, center + span, 0.0).rgb;
-            const vec3 lumaW = vec3(0.2126, 0.7152, 0.0722);
-            float lL = dot(uL * uL, lumaW);
-            float lC = dot(uC * uC, lumaW);
-            float lR = dot(uR * uR, lumaW);
-            float minL = min(lL, min(lC, lR));
-            float maxL = max(lL, max(lC, lR));
+            bool bL = isBrightBackdrop(uL);
+            bool bC = isBrightBackdrop(uC);
+            bool bR = isBrightBackdrop(uR);
+            bool horizSplit = (bL != bC) || (bC != bR);
+            bool vertSplit = false;
             if (multiLine) {
                 float dy = labelH * 0.28 * sampleScale.y;
-                vec3 uT = textureLod(backdrop, center + vec2(0.0, dy), 0.0).rgb;
-                vec3 uB = textureLod(backdrop, center - vec2(0.0, dy), 0.0).rgb;
-                float lT = dot(uT * uT, lumaW);
-                float lB = dot(uB * uB, lumaW);
-                minL = min(minL, min(lT, lB));
-                maxL = max(maxL, max(lT, lB));
+                bool bT = isBrightBackdrop(textureLod(backdrop, center + vec2(0.0, dy), 0.0).rgb);
+                bool bB = isBrightBackdrop(textureLod(backdrop, center - vec2(0.0, dy), 0.0).rgb);
+                vertSplit = (bT != bB) || (bT != bC);
             }
-            if (minL <= lumaThreshold && maxL > lumaThreshold) {
-                // 标签横跨明暗交界时改按字符宽度局部取样，避免亮侧拉高均值把暗侧字也染黑。
-                float localY = multiLine ? uv.y : center.y;
-                float charSpan = min(6.0, (label.z - label.x) * 0.15) * sampleScale.x;
-                vec2 localUv = vec2(pixel.x * sampleScale.x, localY);
-                under = (textureLod(backdrop, localUv - vec2(charSpan, 0.0), 0.0).rgb
-                       + 2.0 * textureLod(backdrop, localUv, 0.0).rgb
-                       + textureLod(backdrop, localUv + vec2(charSpan, 0.0), 0.0).rgb) * 0.25;
+            if (horizSplit || vertSplit) {
+                // 单行固定取垂直中线，多行按行中心量化，避免单个字符被水平切成上下两半色。
+                float localY = center.y;
+                if (multiLine) {
+                    float lines = max(2.0, floor(labelH / 18.0 + 0.5));
+                    float lineH = labelH / lines;
+                    float row = clamp(floor((pixel.y - label.y) / lineH), 0.0, lines - 1.0);
+                    localY = 1.0 - (label.y + (row + 0.5) * lineH) * sampleScale.y;
+                }
+                if (horizSplit) {
+                    // 标签横跨左右明暗交界时改按字符宽度局部取样，保留暗侧白字与亮侧深字。
+                    float charSpan = min(6.0, (label.z - label.x) * 0.15) * sampleScale.x;
+                    vec2 localUv = vec2(pixel.x * sampleScale.x, localY);
+                    under = (textureLod(backdrop, localUv - vec2(charSpan, 0.0), 0.0).rgb
+                           + 2.0 * textureLod(backdrop, localUv, 0.0).rgb
+                           + textureLod(backdrop, localUv + vec2(charSpan, 0.0), 0.0).rgb) * 0.25;
+                } else {
+                    vec2 rowCenter = vec2(center.x, localY);
+                    under = (textureLod(backdrop, rowCenter - span, 0.0).rgb
+                           + textureLod(backdrop, rowCenter, 0.0).rgb
+                           + textureLod(backdrop, rowCenter + span, 0.0).rgb) / 3.0;
+                }
             } else {
                 under = (uL + uC + uR) / 3.0;
             }
@@ -492,13 +513,7 @@ vec4 adapt(vec4 ink, vec2 pixel) {
     }
 
     // 5. 在当前输出的亮度范围内判断局部明暗，保留启动器图标及其抗锯齿边缘。
-    // 高饱和彩色背景（如网页亮蓝栏）下白字辨识度远高于黑字，按背景彩度适度抬高反色门槛。
-    float bgMax = max(under.r, max(under.g, under.b));
-    float bgMin = min(under.r, min(under.g, under.b));
-    float bgChroma = clamp((bgMax - bgMin) / max(referenceWhite, 0.001), 0.0, 1.0);
-    float luma = dot(under * under, vec3(0.2126, 0.7152, 0.0722));
-    float effectiveThreshold = lumaThreshold + (0.14 * bgChroma) * referenceWhite * referenceWhite;
-    if (luma > effectiveThreshold) {
+    if (isBrightBackdrop(under)) {
         if (launcher && label.z == 0.0 && (textureOffset(sampler, texcoord0, ivec2(1, 0)).a >= 0.97 ||
                          textureOffset(sampler, texcoord0, ivec2(-1, 0)).a >= 0.97 ||
                          textureOffset(sampler, texcoord0, ivec2(0, 1)).a >= 0.97 ||

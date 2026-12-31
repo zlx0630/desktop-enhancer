@@ -25,11 +25,28 @@ inline void collect(QQuickItem *item, QRectF clip, QList<int> &areas) {
     const bool isIcon = item->inherits("Icon") && item->window() && item->window()->visibility() != QWindow::FullScreen;
     if (isText || isIcon) {
         QRectF local = item->boundingRect();
-        if (!item->clip() && item->inherits("QQuickText")) {
+        if (item->inherits("QQuickText")) {
             const qreal contentW = item->property("contentWidth").toReal();
             const qreal contentH = item->property("contentHeight").toReal();
-            if (contentW > local.width()) local.setWidth(contentW);
-            if (contentH > local.height()) local.setHeight(contentH);
+            if (contentW > 0 && contentH > 0) {
+                const int hAlign = item->property("horizontalAlignment").toInt();
+                const int vAlign = item->property("verticalAlignment").toInt();
+                // 收紧到实际字形包围盒（如日历「周一..周日」居中单元格），未裁剪超宽字形仍向外扩展。
+                if (contentW < local.width()) {
+                    if (hAlign & Qt::AlignHCenter) local.setX(local.x() + (local.width() - contentW) * 0.5);
+                    else if (hAlign & Qt::AlignRight) local.setX(local.x() + (local.width() - contentW));
+                    local.setWidth(contentW);
+                } else if (!item->clip()) {
+                    local.setWidth(contentW);
+                }
+                if (contentH < local.height()) {
+                    if (vAlign & Qt::AlignVCenter) local.setY(local.y() + (local.height() - contentH) * 0.5);
+                    else if (vAlign & Qt::AlignBottom) local.setY(local.y() + (local.height() - contentH));
+                    local.setHeight(contentH);
+                } else if (!item->clip()) {
+                    local.setHeight(contentH);
+                }
+            }
         }
         const QRectF raw = item->mapRectToScene(local);
         const QRectF padded = isText ? raw.adjusted(-2, -2, 6, 2) : raw.adjusted(-1, -1, 1, 1);
