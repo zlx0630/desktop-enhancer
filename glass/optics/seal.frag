@@ -31,17 +31,15 @@ float segment(vec2 p, vec2 v) {
 
 /**
  * @param p 提示内的逻辑坐标
- * @return 对称双峰印记的覆盖率，最高点始终位于右上圆角内侧
+ * @return 右上角迷你液态四角星芒的覆盖率，随中英文切换舒展或收敛
  */
 float signature(vec2 p) {
-    vec2 q = vec2(abs(p.x - 31.15), 8.95 - p.y);
-    float h = sealShape.y;
-    vec2 a = vec2(4.9, 0.0), b = vec2(4.26, h * 0.92);
-    vec2 c = vec2(3.87, h * 0.94), d = vec2(1.58, h * 0.33);
-    float dist = min(segment(q - a, b - a), segment(q - b, c - b));
-    dist = min(dist, segment(q - c, d - c));
-    dist = min(dist, segment(q - d, vec2(-1.58, 0.04 * h)));
-    return 1.0 - smoothstep(0.04, 1.01, dist);
+    float r = clamp(2.35 + (sealShape.y - 2.45) * 0.72, 2.35, 4.05);
+    vec2 q = abs(p - vec2(34.6, 8.8));
+    float sd = (q.x <= r && q.y <= r)
+        ? r - length(q - vec2(r))
+        : length(vec2(max(q.x, q.y) - r, min(q.x, q.y)));
+    return 1.0 - smoothstep(-0.45, 0.55, sd);
 }
 
 /**
@@ -118,7 +116,7 @@ void main() {
     base = illuminate(p, abs(depth - 0.85), mark, tone, base);
 
     // 3. 字形取自当前桌面字体的独立覆盖率，抗锯齿边缘与玻璃一起预乘。
-    float signInk = 0.82 * signature(sp);
+    float signInk = 0.86 * signature(sp);
     vec2 glyph = vec2((sealShape.x - 1.0 + sp.x / 44.0) / 3.0, sp.y / 44.0);
     float stroke = textureLod(letters, glyph, 0.0).a;
     float alpha = light ? 0.69 : 0.77;
