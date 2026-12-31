@@ -20,12 +20,22 @@ inline void collect(QQuickItem *item, QRectF clip, QList<int> &areas) {
         clip &= item->mapRectToScene(item->clipRect());
         if (clip.isEmpty()) return;
     }
-    // 2. 每个标签和系统符号只给出一个范围，保留字形边缘的亚像素余量。
-    if (item->inherits("QQuickText") || item->inherits("QQuickTextInput") || item->inherits("QQuickTextEdit")
-        || (item->inherits("Icon") && item->window() && item->window()->visibility() != QWindow::FullScreen)) {
-        const auto box = item->mapRectToScene(item->boundingRect()) & clip;
+    // 2. 每个标签和系统符号只给出一个范围，保留字形边缘的亚像素与 CJK 回退字形右侧余量。
+    const bool isText = item->inherits("QQuickText") || item->inherits("QQuickTextInput") || item->inherits("QQuickTextEdit");
+    const bool isIcon = item->inherits("Icon") && item->window() && item->window()->visibility() != QWindow::FullScreen;
+    if (isText || isIcon) {
+        QRectF local = item->boundingRect();
+        if (!item->clip() && item->inherits("QQuickText")) {
+            const qreal contentW = item->property("contentWidth").toReal();
+            const qreal contentH = item->property("contentHeight").toReal();
+            if (contentW > local.width()) local.setWidth(contentW);
+            if (contentH > local.height()) local.setHeight(contentH);
+        }
+        const QRectF raw = item->mapRectToScene(local);
+        const QRectF padded = isText ? raw.adjusted(-2, -2, 6, 2) : raw.adjusted(-1, -1, 1, 1);
+        const auto box = padded & clip;
         if (box.width() >= 1 && box.height() >= 1) {
-            const auto rect = box.adjusted(-1, -1, 1, 1).toAlignedRect();
+            const auto rect = box.toAlignedRect();
             areas << rect.x() << rect.y() << rect.x() + rect.width() << rect.y() + rect.height();
         }
         return;
